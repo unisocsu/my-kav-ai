@@ -14,6 +14,15 @@ services:
         value: "gemini-3.5-flash-lite"
       - key: TEXT_MODEL_FALLBACK
         value: "gemini-3.1-flash-lite"
+      # Keep Gemini active until the Kaggle notebook endpoint has been verified.
+      - key: TEXT_PROVIDER
+        value: "gemini"
+      - key: KAGGLE_PROXY_URL
+        sync: false
+      - key: KAGGLE_PROXY_MODEL
+        sync: false
+      - key: KAGGLE_PROXY_API_KEY
+        sync: false
       - key: TTS_MODEL
         value: "gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts"
       - key: MAX_WORDS
