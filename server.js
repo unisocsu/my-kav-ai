@@ -1506,6 +1506,7 @@ Object.assign(PERSONAL_STATUS, {
 });
 const PERSONAL_HINT2 = ' כלים נוספים: gmail_modify לשינוי מייל מהרשימה (סימון כנקרא או כלא נקרא, ארכיון, כוכב, ספאם, תוויות, ובשדה thread=true לכל השרשור), gmail_labels להצגת התוויות, gmail_summarize לסיכום מייל, שרשור או המיילים האחרונים ברשימה, gmail_delete להעברת מייל לפח, mail_forward להעברת מייל לנמען (מכין טיוטה כמו mail_draft ונשלח רק באמצעות mail_send אחרי אישור), mail_save_draft לשמירת הטיוטה האחרונה בטיוטות של ג׳ימייל בלי לשלוח, gmail_attachment_play להשמעת קובץ שמע או וידאו שמצורף למייל, drive_create ליצירת תיקייה, מסמך, גיליון או קובץ טקסט, drive_rename לשינוי שם, drive_move להעברה לתיקייה, drive_delete להעברה לפח, drive_share לשיתוף עם כתובת מייל או איש קשר, drive_save_attachment לשמירת קובץ מצורף בדרייב. לחיפוש תיקיות הפעל drive_search עם kind=folder, ולחיפוש בתוך תיקייה העבר את מספרה בשדה parent. מחיקה ושיתוף הם פעולות רגישות: הכלי מחזיר confirmation_required. אמור למשתמש במשפט אחד מה יבוצע ושאל אם לאשר, והפעל את confirm_action רק בתשובה הבאה של המשתמש ורק אחרי שאמר במפורש כן או אישר. אם כלי מחזיר tell_user, אמור זאת למשתמש בקצרה.';
 // ---- extra Google services (chat, calendar, contacts, tasks, docs): see google-extra.js ----
+const BASH = require('./bash-tool.js');
 const GX = require('./google-extra.js')({ gJson, gJsonReq, askConfirm, needScope, cleanLine, EMAIL_RE, resolveContact, ftype, driveApi: DRIVE_API });
 PERSONAL_DECLS.push(...GX.decls);
 GX.names.forEach(n => PERSONAL_NAMES.add(n));
@@ -2212,6 +2213,7 @@ async function askModel(sys, contents, deadline, s) {
   if (MUSIC_ON) decls.push(SONG_DECL);
   if (HAS_DRIVE && (HAS_PODCAST || MUSIC_ON)) decls.push(GEN_DRIVE_DECL);
   if (personal) decls.push(...PERSONAL_DECLS);
+  if (personal && BASH.ON) decls.push(BASH.decl);
   if (!decls.length) return textGen({ ...base, contents }, deadline);
   const tools = [{ functionDeclarations: decls }];
   for (let i = 0; i < (personal ? 5 : 3); i++) {
@@ -2241,6 +2243,8 @@ async function askModel(sys, contents, deadline, s) {
         out = saveGeneratedToDrive(s);
       } else if (c.functionCall.name === 'drive_status') {
         out = driveStatus();
+      } else if (personal && BASH.ON && c.functionCall.name === 'run_bash') {
+        out = BASH.request(s, args, askConfirm);
       } else if (personal && PERSONAL_NAMES.has(c.functionCall.name)) {
         out = await personalCall(c.functionCall.name, args, s, deadline);
       } else if (c.functionCall.name === 'play_found') {
@@ -2259,6 +2263,11 @@ async function askModel(sys, contents, deadline, s) {
         delete out.detail;
       }
       resp.push({ functionResponse: { name: c.functionCall.name, response: out } });
+    }
+    if (s && s.bashSay) {
+      const text = s.bashSay;
+      s.bashSay = null;
+      return { candidates: [{ content: { role: 'model', parts: [{ text }] } }] };
     }
     // the model turn is sent back unchanged, so its thought signatures stay attached
     contents = [...contents, cand.content, { role: 'user', parts: resp }];
