@@ -10,7 +10,7 @@ let stopping = false;
 function launch(name, args, options = {}) {
   const child = spawn(process.execPath, args, {
     cwd: options.cwd || process.cwd(),
-    env: process.env,
+    env: options.env || process.env,
     stdio: 'inherit',
     ...(options.unprivileged ? { uid: 1000, gid: 1000 } : {})
   });
@@ -47,5 +47,9 @@ function shutdown(code = 0) {
 process.on('SIGTERM', () => shutdown(0));
 process.on('SIGINT', () => shutdown(0));
 
-launch('opencode-local', ['opencode-worker/server.js'], { unprivileged: true });
-launch('phone-api', ['server.js']);
+const workerEnv = { ...process.env, HOME: process.env.OPENCODE_HOME || '/var/lib/opencode/home' };
+const phoneEnv = { ...process.env };
+delete phoneEnv.OPENCODE_SERVER_PASSWORD;
+
+launch('opencode-local', ['opencode-worker/server.js'], { unprivileged: true, env: workerEnv });
+launch('phone-api', ['server.js'], { env: phoneEnv });
