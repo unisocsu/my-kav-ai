@@ -4,7 +4,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test-adapter.js"
+    "test": "node test-adapter.js && node test-skills.js"
   },
   "dependencies": {
     "express": "^4.19.2",
