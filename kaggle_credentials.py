@@ -43,10 +43,10 @@ def main() -> int:
             )
         except subprocess.TimeoutExpired:
             print(json.dumps({"ok": False, "error": "Kaggle credential initialization timed out"}))
-            return 1
+            return 0
         except Exception as exc:
             print(json.dumps({"ok": False, "error": "Could not run Kaggle CLI: " + type(exc).__name__}))
-            return 1
+            return 0
 
         generated = dotenv_values(workdir / ".env")
         url = str(generated.get("MODEL_PROXY_URL") or "").strip()
@@ -59,7 +59,7 @@ def main() -> int:
             else:
                 error = "Kaggle CLI did not produce Model Proxy credentials (exit " + str(proc.returncode) + ")"
             print(json.dumps({"ok": False, "error": error}))
-            return 1
+            return 0
 
         result = {
             "ok": True,
