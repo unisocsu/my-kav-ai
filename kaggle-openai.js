@@ -104,9 +104,10 @@ function createKaggleTextGen(config) {
   const endpoint = normalizeEndpoint(config && config.endpoint);
   const apiKey = String((config && config.apiKey) || '').trim();
   const model = String((config && config.model) || '').trim();
-  return async function kaggleTextGen(geminiBody, deadline) {
+  return async function kaggleTextGen(geminiBody, deadline, modelOverride) {
+    const selectedModel = String(modelOverride || model).trim();
     if (!endpoint) throw new Error('KAGGLE_PROXY_URL is not configured');
-    if (!model) throw new Error('KAGGLE_PROXY_MODEL is not configured');
+    if (!selectedModel) throw new Error('KAGGLE_PROXY_MODEL is not configured');
     const tools = geminiToolsToOpenAI(geminiBody && geminiBody.tools);
     const allowedNames = new Set(tools.map(t => t.function.name));
     const messages = [];
@@ -119,7 +120,7 @@ function createKaggleTextGen(config) {
     if (remaining < 800) { const e = new Error('turn budget exhausted'); e.budget = true; throw e; }
     let response;
     try {
-      response = await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...(apiKey ? {Authorization:'Bearer '+apiKey} : {})},body:JSON.stringify({model,messages,max_tokens:8192,stream:false}),signal:AbortSignal.timeout(Math.min(40000,remaining))});
+      response = await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...(apiKey ? {Authorization:'Bearer '+apiKey} : {})},body:JSON.stringify({model:selectedModel,messages,max_tokens:8192,stream:false}),signal:AbortSignal.timeout(Math.min(40000,remaining))});
     } catch (error) { if (error && error.name === 'TimeoutError') error.status = 0; throw error; }
     const raw = await response.text(); let data = {};
     try { data = raw ? JSON.parse(raw) : {}; } catch (_) {}
