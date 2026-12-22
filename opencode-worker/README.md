@@ -26,9 +26,15 @@ All routes except `GET /health` require `Authorization: Bearer <OPENCODE_WORKER_
 - `POST /v1/sessions/:id/messages` with `{"text":"..." }`: send a prompt, wait for completion, and return the assistant text.
 - `POST /v1/sessions/:id/interrupt`: interrupt a running turn.
 
+The main `my-kav-ai` service now exposes OpenCode as provider choice 3 in the existing model-provider menu. Voice recordings are transcribed by Gemini, then sent as text to an OpenCode session; typed questions go directly to OpenCode. The returned answer follows the existing Gemini TTS/Yemot playback path. Sessions are reused per caller in the phone service's memory; they are not yet restored after a phone-service restart.
+
 ## Free-model expectations
 
 OpenCode documents that free models are available only within OpenCode, not through arbitrary third-party clients or direct provider API calls. This worker uses OpenCode's own CLI/server runtime, but the no-login free-model path must be verified against the live Render deployment. The free lineup and usage limits may change; do not assume a fixed daily quota or unlimited access.
+
+## Render setup
+
+Create a separate **Private Service** from this repository with Docker runtime, Dockerfile path `./Dockerfile.opencode`, and Docker context `.`. Attach a persistent disk at `/var/lib/opencode`. Configure `OPENCODE_WORKER_TOKEN` and `OPENCODE_SERVER_PASSWORD` as independent random secrets. On the existing phone-facing service, configure the private worker URL and matching worker token. Do not expose port 4096 publicly. Do not commit either secret.
 
 ## Persistence and safety
 
