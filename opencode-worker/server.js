@@ -243,7 +243,7 @@ app.post('/v1/sessions/:id/interrupt', async (req, res) => {
   }
 });
 
-app.listen(PORT, '0.0.0.0', async () => {
+app.listen(PORT, '127.0.0.1', async () => {
   console.log('[opencode-worker] listening on port ' + PORT);
   try {
     await waitUntilReady();
