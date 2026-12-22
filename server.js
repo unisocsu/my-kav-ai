@@ -3030,6 +3030,7 @@ async function doTurn(s, q, id, T0, typed) {
   const qn = s.name;
   try {
     let userPart;
+    let transcript = '';
     let tq = typed;
     if (typed) {
       let m;
@@ -3045,13 +3046,30 @@ async function doTurn(s, q, id, T0, typed) {
         // nobody spoke: back to the menu (three menus without a choice end the call), so an idle line does not keep asking Gemini
         if (lvl >= 0 && lvl < SILENCE_LEVEL) { s.last = ''; s.save = null; return ask('t-' + AGAIN); }
       }
-      userPart = { inlineData: { mimeType: 'audio/wav', data: audio.toString('base64') } };
+      if (s.textProvider === 'kaggle') {
+        // Gemini is used only to turn the caller's recording into text; the selected Kaggle model writes the answer.
+        const tr = await gem(TEXT_MODEL, {
+          contents: [{ role: 'user', parts: [
+            { inlineData: { mimeType: 'audio/wav', data: audio.toString('base64') } },
+            { text: 'תמלל במדויק את כל מה שהדובר אמר. החזר את התמלול בלבד, ללא תשובה, הסבר, כותרת או תוספת. שמור על שפת הדיבור המקורית.' }
+          ] }],
+          generationConfig: { maxOutputTokens: 2048, temperature: 0 }
+        }, deadline, 'text', { ms: 30000 });
+        const trParts = ((((tr.candidates || [])[0] || {}).content || {}).parts || []);
+        transcript = trParts.filter(p => !p.thought).map(p => p.text || '').join(' ').replace(/\s+/g, ' ').trim();
+        if (!transcript) throw new Error('Gemini audio transcription returned empty text');
+        userPart = { text: 'תמלול ההקלטה של המשתמש: ' + transcript };
+        console.log(id, 'audio transcribed by Gemini; answer routed to Kaggle model', s.textModel || '(default)');
+      } else {
+        userPart = { inlineData: { mimeType: 'audio/wav', data: audio.toString('base64') } };
+      }
     }
     if (s.r) { del(s.r, s.d); s.r = ''; }
     const t1 = Date.now();
 
     s.pick = false;
-    const a = await askModel((s.len === 'short' ? s.sys + SHORT_NOTE : s.sys), [...(s.base || []), ...s.h.slice(-8), { role: 'user', parts: [userPart] }], deadline, s);
+    const answerSys = s.textProvider === 'kaggle' ? s.sys.replace(TRANSCRIBE_HINT, '') : s.sys;
+    const a = await askModel((s.len === 'short' ? answerSys + SHORT_NOTE : answerSys), [...(s.base || []), ...s.h.slice(-8), { role: 'user', parts: [userPart] }], deadline, s);
     const parts = (((a.candidates || [])[0] || {}).content || {}).parts || [];
     let text = parts.filter(p => !p.thought).map(p => p.text || '').join('').trim();
     if (!text) throw new Error('empty answer ' + JSON.stringify((a.promptFeedback || {})).slice(0, 100));
@@ -3066,7 +3084,7 @@ async function doTurn(s, q, id, T0, typed) {
     if (ctl.ctl.pace === 'slow' || ctl.ctl.pace === 'fast') s.pace = ctl.ctl.pace;
     else if (ctl.ctl.pace === 'normal') s.pace = '';
     savePrefs(s);
-    const qtext = tq || ctl.q;
+    const qtext = tq || transcript || ctl.q;
     const histQ = { role: 'user', parts: [{ text: qtext || '[שאלה קולית]' }] };
     // the history keeps text only (question and answer), read back later by the Yemot voice
     s.save = { qt: qtext || 'לא תומללה', at: text };
@@ -3100,14 +3118,14 @@ async function doTurn(s, q, id, T0, typed) {
 
     // no Gemini audio: Yemot reads the text itself
     if (!pcm) {
-      console.log(id, 'turn', s.n, 'ok (yemot voice)', 'gemini', t2 - t1, 'ms total', Date.now() - T0, 'ms');
+      console.log(id, 'turn', s.n, 'ok (yemot voice)', s.textProvider === 'kaggle' ? 'kaggle/' + (s.textModel || 'default') : 'gemini/' + TEXT_MODEL, t2 - t1, 'ms total', Date.now() - T0, 'ms');
       return done(sp0 + 't-' + (sp(text) || ERR) + tail);
     }
 
     const rn = 'r' + s.e + 'n' + s.n;
     await upload(rn, pcm, Math.max(deadline, Date.now() + 30000), s.d, 30000); // a song that took long to prepare must not use up the time of the answer upload
     s.r = rn;
-    console.log(id, 'turn', s.n, typed ? 'ok (typed)' : 'ok', 'gemini', t2 - t1, 'ms tts', t3 - t2, 'ms total', Date.now() - T0, 'ms');
+    console.log(id, 'turn', s.n, typed ? 'ok (typed)' : 'ok', s.textProvider === 'kaggle' ? 'kaggle/' + (s.textModel || 'default') : 'gemini/' + TEXT_MODEL, t2 - t1, 'ms tts', t3 - t2, 'ms total', Date.now() - T0, 'ms');
     return done(sp0 + 'f-' + s.d + '/' + rn + tail);
   } catch (e) {
     console.error(id, 'turn', s.n, 'failed after', Date.now() - T0, 'ms:', e.message, e.stderr ? '| ' + String(e.stderr).replace(/\s+/g, ' ') : '');
