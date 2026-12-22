@@ -30,5 +30,4 @@ RUN /opt/kaggle-venv/bin/pip install --no-cache-dir -r requirements-kaggle.txt
 COPY . .
 COPY opencode-worker/opencode.json /var/lib/opencode/workspaces/default/opencode.json
 
-EXPOSE 10000
 CMD ["node", "start.js"]
