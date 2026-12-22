@@ -185,7 +185,7 @@ const EXTRA = String(process.env.EXTRA_INSTRUCTION || '').replace(/\s+/g, ' ').t
 // ---------- content rules of the owner: they come first in every system prompt and win over every other instruction ----------
 const CONTENT_RULES = '';
 const buildSys = (mode, extra) => 'אתה עוזר קולי בטלפון.' +
-  ' ענה בעברית כמו ג׳מיני: תשובה ארוכה, עשירה ומפורטת, זורמת ורכה לאוזן, בשפה טבעית של דיבור ובפסקאות קצרות. הרחב, הסבר את הרקע, תן דוגמאות, פרטים והקשר, והשלם את התמונה בלי למהר ובלי לקצר. אורך התשובה הוא עד ' + MAXW + ' מילים. רק לברכה או למשפט שיחתי קצר ענה בקצרה. בלי רשימות, בלי כוכביות ובלי סימנים מיוחדים, כך שיהיה נעים להקשיב לה בטלפון. המשתמש יכול לעצור את התשובה בכל רגע בהקשה על מקש ולהמשיך את השיחה, לכן שאלות המשך מתייחסות לתשובה הקודמת שלך. ' +
+  ' ענה בעברית בסגנון שיחה טבעי, ברור ונעים להאזנה: תשובה ארוכה, עשירה ומפורטת, זורמת ורכה לאוזן, בשפה טבעית של דיבור ובפסקאות קצרות. הרחב, הסבר את הרקע, תן דוגמאות, פרטים והקשר, והשלם את התמונה בלי למהר ובלי לקצר. אורך התשובה הוא עד ' + MAXW + ' מילים. רק לברכה או למשפט שיחתי קצר ענה בקצרה. בלי רשימות, בלי כוכביות ובלי סימנים מיוחדים, כך שיהיה נעים להקשיב לה בטלפון. המשתמש יכול לעצור את התשובה בכל רגע בהקשה על מקש ולהמשיך את השיחה, לכן שאלות המשך מתייחסות לתשובה הקודמת שלך. ' +
   (EXTRA ? 'הנחיה כללית מהבעלים: ' + EXTRA + ' ' : '') +
   (extra ? 'הנחיה לשלוחה הזאת מהבעלים: ' + extra + ' ' : '') + VOICE_CTL + TRANSCRIBE_HINT + (HAS_SEARCH ? SEARCH_HINT : '') + (HAS_FOUND ? FOUND_HINT : '') + (HAS_MEDIA ? MEDIA_HINT : '');
 
@@ -3070,7 +3070,9 @@ async function doTurn(s, q, id, T0, typed) {
     const t1 = Date.now();
 
     s.pick = false;
-    const answerSys = s.textProvider === 'kaggle' ? s.sys.replace(TRANSCRIBE_HINT, '') : s.sys;
+    const answerSys = s.textProvider === 'kaggle'
+      ? s.sys.replace(TRANSCRIBE_HINT, '') + ' זהותך היא מודל השפה שנבחר דרך Kaggle Model Proxy, ושם המודל שנבחר הוא ' + (s.textModel || 'מודל ברירת המחדל של Kaggle') + '. אם המשתמש שואל מי אתה או איזה מודל עונה לו, הצג במדויק את שם מודל השפה הזה. הבהר ש-Gemini משמש כאן רק לתמלול ההקלטה ולהקראת התשובה, ולא ליצירת התשובה. אל תציג את עצמך כ-Gemini ואל תטען שאתה מודל הקול. אל תמציא שם מודל אחר.'
+      : s.sys;
     const a = await askModel((s.len === 'short' ? answerSys + SHORT_NOTE : answerSys), [...(s.base || []), ...s.h.slice(-8), { role: 'user', parts: [userPart] }], deadline, s);
     const parts = (((a.candidates || [])[0] || {}).content || {}).parts || [];
     let text = parts.filter(p => !p.thought).map(p => p.text || '').join('').trim();
