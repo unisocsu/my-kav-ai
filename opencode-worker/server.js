@@ -40,19 +40,38 @@ app.use((req, res, next) => {
 });
 
 async function internal(pathname, options = {}) {
+  const { onResponse, ...requestOptions } = options;
   const auth = Buffer.from(INTERNAL_USER + ':' + INTERNAL_PASSWORD).toString('base64');
   const response = await fetch('http://127.0.0.1:' + INTERNAL_PORT + pathname, {
-    ...options,
+    ...requestOptions,
     headers: {
       authorization: 'Basic ' + auth,
-      ...(options.body ? { 'content-type': 'application/json' } : {}),
-      ...(options.headers || {})
+      ...(requestOptions.body ? { 'content-type': 'application/json' } : {}),
+      ...(requestOptions.headers || {})
     },
-    signal: options.signal || AbortSignal.timeout(15000)
+    signal: requestOptions.signal || AbortSignal.timeout(15000)
   });
   const raw = await response.text();
   let data = null;
   try { data = raw ? JSON.parse(raw) : null; } catch { data = { raw: raw.slice(0, 2000) }; }
+  if (typeof onResponse === 'function') {
+    const bodyType = Array.isArray(data) ? 'array' : (data === null ? 'null' : typeof data);
+    const keys = data && typeof data === 'object' && !Array.isArray(data) ? Object.keys(data).slice(0, 20) : [];
+    const nestedKeys = {};
+    for (const key of ['session', 'data', 'result']) {
+      const value = data && typeof data === 'object' ? data[key] : undefined;
+      if (value && typeof value === 'object' && !Array.isArray(value)) nestedKeys[key] = Object.keys(value).slice(0, 20);
+    }
+    onResponse({
+      status: response.status,
+      contentType: response.headers.get('content-type') || '',
+      bodyType,
+      keys,
+      nestedKeys,
+      hasTopLevelId: Boolean(data && typeof data.id === 'string'),
+      hasTopLevelSessionID: Boolean(data && typeof data.sessionID === 'string')
+    });
+  }
   if (!response.ok) {
     const error = new Error((data && (data.message || data.error)) || ('OpenCode returned HTTP ' + response.status));
     error.status = response.status;
@@ -134,9 +153,15 @@ app.post('/v1/sessions', async (req, res) => {
     const query = '?location%5Bdirectory%5D=' + encodeURIComponent(WORKSPACE);
     const session = await internal('/api/session' + query, {
       method: 'POST',
-      body: JSON.stringify({ title })
+      body: JSON.stringify({ title }),
+      onResponse: diagnostic => console.info('[opencode-worker] session create response:', diagnostic)
     });
-    res.status(201).json({ id: session.id, title: session.title || title });
+    const sessionId = session && typeof session.id === 'string' ? session.id : '';
+    if (!sessionId) {
+      console.error('[opencode-worker] session create response had no top-level session.id');
+      return res.status(502).json({ error: 'session_id_missing', message: 'OpenCode created no readable session id; inspect sanitized worker diagnostics' });
+    }
+    res.status(201).json({ id: sessionId, title: session.title || title });
   } catch (error) {
     res.status(error.status || 502).json({ error: 'session_create_failed', message: error.message, details: error.details });
   }
