@@ -56,6 +56,18 @@ function createOpenCodeClient(options = {}) {
         signal: AbortSignal.timeout(timeoutMs)
       });
     },
+    async replyPermission(sessionId, requestId, reply) {
+      if (!/^[A-Za-z0-9_-]{4,128}$/.test(String(sessionId || '')) || !/^[A-Za-z0-9_-]{4,128}$/.test(String(requestId || ''))) throw new Error('Invalid OpenCode permission id');
+      if (!['once', 'always', 'reject'].includes(reply)) throw new Error('Invalid OpenCode permission decision');
+      return request('/v1/sessions/' + encodeURIComponent(sessionId) + '/permissions/' + encodeURIComponent(requestId) + '/reply', {
+        method: 'POST',
+        body: JSON.stringify({ reply })
+      });
+    },
+    async waitMessage(sessionId) {
+      if (!/^[A-Za-z0-9_-]{4,128}$/.test(String(sessionId || ''))) throw new Error('Invalid OpenCode session id');
+      return request('/v1/sessions/' + encodeURIComponent(sessionId) + '/wait', { method: 'POST', signal: AbortSignal.timeout(timeoutMs) });
+    },
     async interrupt(sessionId) {
       if (!/^[A-Za-z0-9_-]{4,128}$/.test(String(sessionId || ''))) throw new Error('Invalid OpenCode session id');
       return request('/v1/sessions/' + encodeURIComponent(sessionId) + '/interrupt', { method: 'POST' });
