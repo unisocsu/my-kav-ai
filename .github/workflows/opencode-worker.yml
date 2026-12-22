@@ -2,7 +2,7 @@ name: OpenCode voice worker checks
 
 on:
   pull_request:
-    branches: [main, master]
+    branches: [main, master, refactor/skills-architecture]
   push:
     branches: [feature/opencode-voice-channel]
 
