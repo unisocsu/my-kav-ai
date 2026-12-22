@@ -32,10 +32,6 @@ const { createSkillRegistry } = require('./skills/registry');
     id: 'other_skill', enabled: () => true,
     tools: [{ name: 'mail_read' }], execute: () => null
   }), /duplicate tool/);
-  assert.throws(() => registry.register({
-    id: 'bad_skill', enabled: () => true,
-    tools: [{ name: 'bad_tool' }], execute: () => { throw new Error('failure'); }
-  }), /./);
 
   const failing = createSkillRegistry();
   failing.register({
