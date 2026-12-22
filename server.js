@@ -2734,22 +2734,35 @@ async function turnStep(s, q, id, T0) {
         const models = (Array.isArray(data.data) ? data.data : []).map(x => String(x && x.id || '').trim()).filter(Boolean).slice(0, 9);
         if (!models.length) throw new Error('לא נמצאו מודלים זמינים');
         s.availableModels = models;
+        s.modelPage = 0;
         s.mode = 'model';
         s.n++; s.p = 'K' + s.e + s.n;
-        const spoken = models.map((m, i) => (i + 1) + ' ' + m).join('. ');
-        return 'read=t-' + sp('בחר מודל. ' + spoken) + '=' + s.p + ',no,1,1,' + WAIT_SEC + TAP_EMPTY;
+        const spoken = models.slice(0, 9).map((m, i) => (i + 1) + ' ' + m).join('. ');
+        const more = models.length > 9 ? '. ' + sp('לרשימה הבאה הקש אפס') : '';
+        return 'read=' + dn(s) + 't-' + sp('בחר מודל. ' + spoken) + more + '=' + s.p + ',no,1,1,' + WAIT_SEC + TAP_EMPTY;
       } catch (e) { console.error('Kaggle models list failed:', e.message); s.mode = 'menu'; return tapAny(s, 't-' + sp('לא הצלחתי לטעון את רשימת המודלים של קאגל')); }
     }
     s.mode = 'menu'; return tapAny(s, 't-' + sp('בחירה לא תקינה'));
   }
   if (s.mode === 'model') {
     const d = digitsOf(q[s.p]);
-    const index = Number(d) - 1;
-    if (d && /^\d$/.test(d) && s.availableModels && s.availableModels[index]) {
+    const page = s.modelPage || 0;
+    if (d === '0' && s.availableModels && (page + 1) * 9 < s.availableModels.length) {
+      s.modelPage = page + 1;
+      s.n++; s.p = 'K' + s.e + s.n;
+      const spoken = s.availableModels.slice(s.modelPage * 9, s.modelPage * 9 + 9).map((m, i) => (i + 1) + ' ' + m).join('. ');
+      const more = (s.modelPage + 1) * 9 < s.availableModels.length ? '. ' + sp('לרשימה הבאה הקש אפס') : '';
+      return 'read=' + dn(s) + 't-' + sp('בחר מודל. ' + spoken) + more + '=' + s.p + ',no,1,1,' + WAIT_SEC + TAP_EMPTY;
+    }
+    const index = page * 9 + Number(d) - 1;
+    if (d && /^\d$/.test(d) && s.availableModels && Number(d) >= 1 && Number(d) <= 9 && s.availableModels[index]) {
       s.textProvider = 'kaggle'; s.textModel = s.availableModels[index]; s.mode = 'menu';
       return tapAny(s, 't-' + sp('נבחר מודל קאגל ' + s.textModel));
     }
-    s.mode = 'provider'; return tapAny(s, 't-' + sp('בחירה לא תקינה'), PROVIDER_MENU);
+    s.n++; s.p = 'K' + s.e + s.n;
+    const spoken = (s.availableModels || []).slice(page * 9, page * 9 + 9).map((m, i) => (i + 1) + ' ' + m).join('. ');
+    const more = (page + 1) * 9 < (s.availableModels || []).length ? '. ' + sp('לרשימה הבאה הקש אפס') : '';
+    return 'read=' + dn(s) + 't-' + sp('בחירה לא תקינה. בחר מודל. ' + spoken) + more + '=' + s.p + ',no,1,1,' + WAIT_SEC + TAP_EMPTY;
   }
   if (s.mode === 'menu') {
     const d = digitsOf(q[s.p]);
