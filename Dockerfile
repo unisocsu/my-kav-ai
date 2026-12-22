@@ -4,7 +4,6 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONUTF8=1 \
     PYTHON_BIN=/opt/kaggle-venv/bin/python \
     NODE_ENV=production \
-    HOME=/var/lib/opencode/home \
     OPENCODE_WORKSPACE=/var/lib/opencode/workspaces/default \
     OPENCODE_INTERNAL_PORT=4096 \
     OPENCODE_WORKER_PORT=10001 \
