@@ -130,7 +130,7 @@ app.get('/v1/models', async (req, res) => {
 app.post('/v1/sessions', async (req, res) => {
   try {
     const title = String(req.body?.title || 'שיחת טלפון').slice(0, 100);
-    const query = '?directory=' + encodeURIComponent(WORKSPACE);
+    const query = '?location%5Bdirectory%5D=' + encodeURIComponent(WORKSPACE);
     const session = await internal('/api/session' + query, {
       method: 'POST',
       body: JSON.stringify({ title })
