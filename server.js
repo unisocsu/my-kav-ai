@@ -16,7 +16,6 @@
 // ============================================================================================================
 
 const express = require('express');
-const { createOpenCodeWeb } = require('./opencode-web');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -33,7 +32,6 @@ const opencodeSessions = new Map();
 const FFMPEG = process.env.FFMPEG_PATH || (() => { try { return require('ffmpeg-static'); } catch (e) { return null; } })();
 const app = express();
 app.use(express.urlencoded({ extended: true }));
-app.use('/opencode', createOpenCodeWeb());
 
 // two separate key pools: GEMINI_API_KEYS for transcription (audio understanding), GEMINI_TTS_KEYS for read-aloud
 const keyList = v => String(v || '').split(',').map(s => s.trim()).filter(Boolean);
