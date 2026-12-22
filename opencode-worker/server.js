@@ -4,6 +4,7 @@ const express = require('express');
 const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const path = require('node:path');
+const { buildPromptPayload } = require('./prompt-payload');
 
 const app = express();
 app.disable('x-powered-by');
@@ -186,7 +187,7 @@ app.post('/v1/sessions/:id/messages', async (req, res) => {
   try {
     await internal('/api/session/' + encodeURIComponent(id) + '/prompt', {
       method: 'POST',
-      body: JSON.stringify({ parts: [{ type: 'text', text: message }] }),
+      body: JSON.stringify(buildPromptPayload(message)),
       signal: AbortSignal.timeout(15000)
     });
     const waitPromise = internal('/api/experimental/session/' + encodeURIComponent(id) + '/wait', {
