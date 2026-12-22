@@ -23,6 +23,7 @@ const path = require('path');
 const execFileP = require('util').promisify(require('child_process').execFile);
 const { spawn } = require('child_process');
 const { AsyncLocalStorage } = require('async_hooks');
+const { createKaggleTextGen } = require('./kaggle-openai');
 // ffmpeg comes from the ffmpeg-static package (no system install needed); without it only mp3/wav files can be played
 const FFMPEG = process.env.FFMPEG_PATH || (() => { try { return require('ffmpeg-static'); } catch (e) { return null; } })();
 const app = express();
@@ -68,6 +69,13 @@ const DRIVE_STATUS_DECL = {
   parameters: { type: 'OBJECT', properties: {} }
 };
 const TEXT_MODEL = String(process.env.TEXT_MODEL || '').trim() || 'gemini-3.6-flash';
+// Optional text-only provider. Gemini remains responsible for multimodal/audio and TTS.
+const TEXT_PROVIDER = String(process.env.TEXT_PROVIDER || 'gemini').trim().toLowerCase();
+const KAGGLE_TEXT = createKaggleTextGen({
+  endpoint: process.env.KAGGLE_PROXY_URL,
+  apiKey: process.env.KAGGLE_PROXY_API_KEY,
+  model: process.env.KAGGLE_PROXY_MODEL || process.env.CHAT_MODEL
+});
 // backup text model, used when the main one is overloaded (503/429/5xx); set TEXT_MODEL_FALLBACK to change it or to "none" to disable
 const TEXT_FALLBACK_RAW = String(process.env.TEXT_MODEL_FALLBACK || '').trim() || 'gemini-3.6-flash';
 const TEXT_FALLBACK = TEXT_FALLBACK_RAW === 'none' || TEXT_FALLBACK_RAW === TEXT_MODEL ? '' : TEXT_FALLBACK_RAW;
@@ -322,7 +330,15 @@ const thinkIdx = {};
 const downUntil = {};
 const DOWN_MS = 120000;
 async function textGen(body, deadline) {
-  const models = TEXT_FALLBACK ? [TEXT_MODEL, TEXT_FALLBACK] : [TEXT_MODEL];
+  // The caller may choose a provider/model for this call; media stays on Gemini.
+  const caller = sessAls.getStore();
+  const hasInlineData = (body && body.contents || []).some(c =>
+    (c.parts || []).some(p => p.inlineData || p.fileData)
+  );
+  const provider = caller && caller.textProvider || TEXT_PROVIDER;
+  const selectedModel = provider === 'kaggle' ? '' : (caller && caller.textModel || '');
+  if (provider === 'kaggle' && !hasInlineData) return KAGGLE_TEXT(body, deadline, caller && caller.textModel || undefined);
+  const models = selectedModel ? [selectedModel] : (TEXT_FALLBACK ? [TEXT_MODEL, TEXT_FALLBACK] : [TEXT_MODEL]);
   let lastErr;
   for (let m = 0; m < models.length; m++) {
     const model = models[m];
@@ -2097,7 +2113,13 @@ async function checkKeys() {
 // missing settings that make a part of the system fail, written to the log in one place
 function configCheck() {
   const miss = [];
-  if (!KEYS.length) miss.push('GEMINI_API_KEYS ריק: אין תמלול ותשובות');
+  if (TEXT_PROVIDER !== 'gemini' && TEXT_PROVIDER !== 'kaggle') miss.push('TEXT_PROVIDER חייב להיות gemini או kaggle');
+  if (TEXT_PROVIDER === 'kaggle') {
+    if (!String(process.env.KAGGLE_PROXY_URL || '').trim()) miss.push('TEXT_PROVIDER=kaggle אבל KAGGLE_PROXY_URL לא הוגדר');
+    if (!String(process.env.KAGGLE_PROXY_MODEL || process.env.CHAT_MODEL || '').trim()) miss.push('TEXT_PROVIDER=kaggle אבל KAGGLE_PROXY_MODEL לא הוגדר');
+    if (!String(process.env.KAGGLE_PROXY_API_KEY || '').trim()) miss.push('TEXT_PROVIDER=kaggle אבל KAGGLE_PROXY_API_KEY לא הוגדר');
+  }
+  if (!KEYS.length) miss.push('GEMINI_API_KEYS ריק: אין תמלול או הבנת קובצי שמע/תמונה');
   if (!TTS_KEYS.length) miss.push('GEMINI_TTS_KEYS ריק: אין קול של ג׳מיני (ימות יקרא את הטקסט)');
   if (!RAW_TOKEN) miss.push('אין טוקן של ימות (YEMOT_TOKEN, או YEMOT_API_USERNAME ו-YEMOT_API_PASSWORD)');
   if (!FFMPEG) miss.push('ffmpeg לא זמין: אפשר להשמיע רק mp3 ו-wav');
@@ -2262,7 +2284,7 @@ async function askModel(sys, contents, deadline, s) {
         if (isAdmin(s)) out.reason = d.admRaw;
         delete out.detail;
       }
-      resp.push({ functionResponse: { name: c.functionCall.name, response: out } });
+      resp.push({ functionResponse: { id: c.functionCall.id, name: c.functionCall.name, response: out } });
     }
     if (s && s.bashSay) {
       const text = s.bashSay;
@@ -2544,9 +2566,10 @@ const KB_FINAL = { 'כ': 'ך', 'מ': 'ם', 'נ': 'ן', 'פ': 'ף', 'צ': 'ץ' };
 const KB_MORE = sp('לשאלה נוספת');
 const KB_START = sp('הקלד את השאלה. כל אות לפי מקומה על המקש. בין שתי אותיות על אותו מקש הקש אחת. לרווח הקש אפס. ובסיום הקש סולמית');
 const KB_SHORT = sp('הקלד את השאלה ובסיום הקש סולמית');
-const MENU = sp('להקלטה הקש 1 להקלדה הקש 2');
+const MENU = sp('להקלטה הקש 1 להקלדה הקש 2 לבחירת מודל הקש 3');
 // the menu of the opening message (after the greeting)
-const MENU_OPEN = sp('להקלטת שאלה הקש 1 להקלדה הקש 2');
+const MENU_OPEN = sp('להקלטת שאלה הקש 1 להקלדה הקש 2 לבחירת מודל הקש 3');
+const PROVIDER_MENU = sp('לבחירת ג׳מיני הקש 1 לבחירת קאגל הקש 2');
 const WAIT_SEC = Math.min(15, Math.max(2, parseInt(process.env.INPUT_WAIT_SEC, 10) || 7));
 // Yemot does not accept 0 as the minimum of digits: silence is allowed with the "allow empty" fields (Ok + the value that is sent instead of digits)
 const EMPTY = 'None';
@@ -2687,7 +2710,7 @@ async function turnStep(s, q, id, T0) {
       const lm = s.h[s.h.length - 1];
       if (lm && lm.role === 'model' && lm.parts && lm.parts[0]) lm.parts[0].text += ' (המשתמש עצר את ההקראה לפני סופה)';
       // 1 = record and 2 = type right away, any other key opens the menu
-      if (d === '1' || d === '2') s.mode = 'menu';
+      if (d === '1' || d === '2' || d === '3') s.mode = 'menu';
     }
     if (s.mode === 'ans') {
       // AUTO_NEXT: no menu after an answer, the line goes straight to recording (or typing), whichever the caller chose last
@@ -2696,8 +2719,54 @@ async function turnStep(s, q, id, T0) {
       return tapAny(s, 't-' + KB_MORE);
     }
   }
+  if (s.mode === 'provider') {
+    const d = digitsOf(q[s.p]);
+    if (d === '1') { s.textProvider = 'gemini'; s.textModel = ''; s.mode = 'menu'; return tapAny(s, 't-' + sp('נבחר ג׳מיני')); }
+    if (d === '2') {
+      try {
+        const base = String(process.env.KAGGLE_PROXY_URL || '').trim().replace(/\/+$/, '');
+        const root = base.replace(/\/v1(?:\/.*)?$/i, '');
+        if (!root) throw new Error('KAGGLE_PROXY_URL לא הוגדר');
+        const response = await fetch(root + '/v1/models', { headers: { Authorization: 'Bearer ' + String(process.env.KAGGLE_PROXY_API_KEY || '').trim() }, signal: AbortSignal.timeout(15000) });
+        const raw = await response.text();
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const data = JSON.parse(raw);
+        const models = (Array.isArray(data.data) ? data.data : []).map(x => String(x && x.id || '').trim()).filter(Boolean).slice(0, 9);
+        if (!models.length) throw new Error('לא נמצאו מודלים זמינים');
+        s.availableModels = models;
+        s.modelPage = 0;
+        s.mode = 'model';
+        s.n++; s.p = 'K' + s.e + s.n;
+        const spoken = models.slice(0, 9).map((m, i) => (i + 1) + ' ' + m).join('. ');
+        const more = models.length > 9 ? '. ' + sp('לרשימה הבאה הקש אפס') : '';
+        return 'read=' + dn(s) + 't-' + sp('בחר מודל. ' + spoken) + more + '=' + s.p + ',no,1,1,' + WAIT_SEC + TAP_EMPTY;
+      } catch (e) { console.error('Kaggle models list failed:', e.message); s.mode = 'menu'; return tapAny(s, 't-' + sp('לא הצלחתי לטעון את רשימת המודלים של קאגל')); }
+    }
+    s.mode = 'menu'; return tapAny(s, 't-' + sp('בחירה לא תקינה'));
+  }
+  if (s.mode === 'model') {
+    const d = digitsOf(q[s.p]);
+    const page = s.modelPage || 0;
+    if (d === '0' && s.availableModels && (page + 1) * 9 < s.availableModels.length) {
+      s.modelPage = page + 1;
+      s.n++; s.p = 'K' + s.e + s.n;
+      const spoken = s.availableModels.slice(s.modelPage * 9, s.modelPage * 9 + 9).map((m, i) => (i + 1) + ' ' + m).join('. ');
+      const more = (s.modelPage + 1) * 9 < s.availableModels.length ? '. ' + sp('לרשימה הבאה הקש אפס') : '';
+      return 'read=' + dn(s) + 't-' + sp('בחר מודל. ' + spoken) + more + '=' + s.p + ',no,1,1,' + WAIT_SEC + TAP_EMPTY;
+    }
+    const index = page * 9 + Number(d) - 1;
+    if (d && /^\d$/.test(d) && s.availableModels && Number(d) >= 1 && Number(d) <= 9 && s.availableModels[index]) {
+      s.textProvider = 'kaggle'; s.textModel = s.availableModels[index]; s.mode = 'menu';
+      return tapAny(s, 't-' + sp('נבחר מודל קאגל ' + s.textModel));
+    }
+    s.n++; s.p = 'K' + s.e + s.n;
+    const spoken = (s.availableModels || []).slice(page * 9, page * 9 + 9).map((m, i) => (i + 1) + ' ' + m).join('. ');
+    const more = (page + 1) * 9 < (s.availableModels || []).length ? '. ' + sp('לרשימה הבאה הקש אפס') : '';
+    return 'read=' + dn(s) + 't-' + sp('בחירה לא תקינה. בחר מודל. ' + spoken) + more + '=' + s.p + ',no,1,1,' + WAIT_SEC + TAP_EMPTY;
+  }
   if (s.mode === 'menu') {
     const d = digitsOf(q[s.p]);
+    if (d === '3') { s.n++; s.mode = 'provider'; s.p = 'K' + s.e + s.n; return 'read=t-' + PROVIDER_MENU + '=' + s.p + ',no,1,1,' + WAIT_SEC + TAP_EMPTY; }
     if (d === '1') { s.miss = 0; s.last = 'rec'; return askFor(s, recPre(s)); }
     if (d === '2') { s.miss = 0; s.last = 'type'; s.buf = ''; const help = s.kbSeen ? KB_SHORT : KB_START; s.kbSeen = true; return kbAsk(s, 't-' + help); }
     s.miss = (s.miss || 0) + 1;
@@ -3735,7 +3804,7 @@ app.listen(process.env.PORT || 3000, () => {
   // one-time configuration report (no secrets are printed)
   const on = x => (x ? 'כן' : 'לא');
   console.log('[diag] הגדרות: gemini-keys ' + KEYS.length + ', tts-keys ' + TTS_KEYS.length + ', groq ' + GROQ_KEYS.length + ', ffmpeg ' + on(FFMPEG) + ', jamendo ' + on(JAMENDO_ID));
-  console.log('[diag] מודלים: text ' + TEXT_MODEL + (TEXT_FALLBACK ? ' (גיבוי ' + TEXT_FALLBACK + ')' : '') + ', tts ' + TTS_LIST.join(' , '));
+  console.log('[diag] מודלים: text provider ' + TEXT_PROVIDER + (TEXT_PROVIDER === 'kaggle' ? ' (' + (process.env.KAGGLE_PROXY_MODEL || process.env.CHAT_MODEL || 'model missing') + ')' : ' ' + TEXT_MODEL + (TEXT_FALLBACK ? ' (גיבוי ' + TEXT_FALLBACK + ')' : '')) + ', tts ' + TTS_LIST.join(' , '));
   console.log('[diag] שלוחות: ראשית ' + EXT + ', היסטוריה ' + (HD || 'לא מוגדרת') + ', שירים ' + (SD || 'לא מוגדרת') + (process.env.SONGS_EXT ? '' : ' (ברירת מחדל: SONGS_EXT לא הוגדר)'));
   console.log('[diag] הקראת תקלות: ' + (ERR_SPEAK === 'all' ? 'לכל המתקשרים' : ERR_SPEAK === 'off' ? 'כבויה' : 'רק לבעלים (' + ADMIN_KEYS.length + ' מספרים)') + ', וכל תקלה נרשמת בלוג בשורת [תקלה]');
   console.log('[diag] הרחבות: שליטה בהשמעה ' + (PLAYER_ON ? 'פעילה' : 'כבויה') + ', פודקאסט ' + (HAS_PODCAST ? 'פעיל' : 'כבוי') + ', יצירת שירים ' + (!MUSIC_ON ? 'כבויה' : MUSIC_KEY ? 'פעילה (' + MUSIC_PROV.model + ')' : 'חסר MUSIC_API_KEY') + ', כותרות להיסטוריה ' + (TITLES_ON && HD ? 'פעילות' : 'כבויות') + '');
