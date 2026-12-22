@@ -2566,7 +2566,7 @@ const KB_FINAL = { 'כ': 'ך', 'מ': 'ם', 'נ': 'ן', 'פ': 'ף', 'צ': 'ץ' };
 const KB_MORE = sp('לשאלה נוספת');
 const KB_START = sp('הקלד את השאלה. כל אות לפי מקומה על המקש. בין שתי אותיות על אותו מקש הקש אחת. לרווח הקש אפס. ובסיום הקש סולמית');
 const KB_SHORT = sp('הקלד את השאלה ובסיום הקש סולמית');
-const MENU = sp('להקלטה הקש 1 להקלדה הקש 2');
+const MENU = sp('להקלטה הקש 1 להקלדה הקש 2 לבחירת מודל הקש 3');
 // the menu of the opening message (after the greeting)
 const MENU_OPEN = sp('להקלטת שאלה הקש 1 להקלדה הקש 2 לבחירת מודל הקש 3');
 const PROVIDER_MENU = sp('לבחירת ג׳מיני הקש 1 לבחירת קאגל הקש 2');
@@ -2724,8 +2724,8 @@ async function turnStep(s, q, id, T0) {
     if (d === '1') { s.textProvider = 'gemini'; s.textModel = ''; s.mode = 'menu'; return tapAny(s, 't-' + sp('נבחר ג׳מיני')); }
     if (d === '2') {
       try {
-        const base = String(process.env.KAGGLE_PROXY_URL || '').trim().replace(/\\/+$/, '');
-        const root = base.replace(/\\/v1(?:\\/.*)?$/i, '');
+        const base = String(process.env.KAGGLE_PROXY_URL || '').trim().replace(/\/+$/, '');
+        const root = base.replace(/\/v1(?:\/.*)?$/i, '');
         if (!root) throw new Error('KAGGLE_PROXY_URL לא הוגדר');
         const response = await fetch(root + '/v1/models', { headers: { Authorization: 'Bearer ' + String(process.env.KAGGLE_PROXY_API_KEY || '').trim() }, signal: AbortSignal.timeout(15000) });
         const raw = await response.text();
