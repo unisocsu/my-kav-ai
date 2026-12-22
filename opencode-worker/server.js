@@ -234,6 +234,9 @@ app.post('/v1/sessions/:id/interrupt', async (req, res) => {
   if (!/^[A-Za-z0-9_-]{4,128}$/.test(id)) return res.status(400).json({ error: 'invalid_session_id' });
   try {
     const result = await internal('/api/session/' + encodeURIComponent(id) + '/interrupt', { method: 'POST' });
+    const waiting = pendingWaits.get(id);
+    if (waiting) waiting.finally(() => { pendingWaits.delete(id); busy.delete(id); }).catch(() => {});
+    else busy.delete(id);
     res.json(result || { ok: true });
   } catch (error) {
     res.status(error.status || 502).json({ error: 'interrupt_failed', message: error.message });
