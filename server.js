@@ -24,6 +24,7 @@ const execFileP = require('util').promisify(require('child_process').execFile);
 const { spawn } = require('child_process');
 const { AsyncLocalStorage } = require('async_hooks');
 const { createKaggleTextGen } = require('./kaggle-openai');
+const { getKaggleCredentials, getKaggleModels } = require('./kaggle-credentials');
 // ffmpeg comes from the ffmpeg-static package (no system install needed); without it only mp3/wav files can be played
 const FFMPEG = process.env.FFMPEG_PATH || (() => { try { return require('ffmpeg-static'); } catch (e) { return null; } })();
 const app = express();
@@ -71,11 +72,7 @@ const DRIVE_STATUS_DECL = {
 const TEXT_MODEL = String(process.env.TEXT_MODEL || '').trim() || 'gemini-3.6-flash';
 // Optional text-only provider. Gemini remains responsible for multimodal/audio and TTS.
 const TEXT_PROVIDER = String(process.env.TEXT_PROVIDER || 'gemini').trim().toLowerCase();
-const KAGGLE_TEXT = createKaggleTextGen({
-  endpoint: process.env.KAGGLE_PROXY_URL,
-  apiKey: process.env.KAGGLE_PROXY_API_KEY,
-  model: process.env.KAGGLE_PROXY_MODEL || process.env.CHAT_MODEL
-});
+const KAGGLE_TEXT = createKaggleTextGen({ getCredentials: getKaggleCredentials });
 // backup text model, used when the main one is overloaded (503/429/5xx); set TEXT_MODEL_FALLBACK to change it or to "none" to disable
 const TEXT_FALLBACK_RAW = String(process.env.TEXT_MODEL_FALLBACK || '').trim() || 'gemini-3.6-flash';
 const TEXT_FALLBACK = TEXT_FALLBACK_RAW === 'none' || TEXT_FALLBACK_RAW === TEXT_MODEL ? '' : TEXT_FALLBACK_RAW;
@@ -2114,10 +2111,8 @@ async function checkKeys() {
 function configCheck() {
   const miss = [];
   if (TEXT_PROVIDER !== 'gemini' && TEXT_PROVIDER !== 'kaggle') miss.push('TEXT_PROVIDER חייב להיות gemini או kaggle');
-  if (TEXT_PROVIDER === 'kaggle') {
-    if (!String(process.env.KAGGLE_PROXY_URL || '').trim()) miss.push('TEXT_PROVIDER=kaggle אבל KAGGLE_PROXY_URL לא הוגדר');
-    if (!String(process.env.KAGGLE_PROXY_MODEL || process.env.CHAT_MODEL || '').trim()) miss.push('TEXT_PROVIDER=kaggle אבל KAGGLE_PROXY_MODEL לא הוגדר');
-    if (!String(process.env.KAGGLE_PROXY_API_KEY || '').trim()) miss.push('TEXT_PROVIDER=kaggle אבל KAGGLE_PROXY_API_KEY לא הוגדר');
+  if (TEXT_PROVIDER === 'kaggle' && !String(process.env.KAGGLE_API_TOKEN || '').trim()) {
+    miss.push('TEXT_PROVIDER=kaggle אבל KAGGLE_API_TOKEN לא הוגדר');
   }
   if (!KEYS.length) miss.push('GEMINI_API_KEYS ריק: אין תמלול או הבנת קובצי שמע/תמונה');
   if (!TTS_KEYS.length) miss.push('GEMINI_TTS_KEYS ריק: אין קול של ג׳מיני (ימות יקרא את הטקסט)');
@@ -2724,14 +2719,7 @@ async function turnStep(s, q, id, T0) {
     if (d === '1') { s.textProvider = 'gemini'; s.textModel = ''; s.mode = 'menu'; return tapAny(s, 't-' + sp('נבחר ג׳מיני')); }
     if (d === '2') {
       try {
-        const base = String(process.env.KAGGLE_PROXY_URL || '').trim().replace(/\/+$/, '');
-        const root = base.replace(/\/v1(?:\/.*)?$/i, '');
-        if (!root) throw new Error('KAGGLE_PROXY_URL לא הוגדר');
-        const response = await fetch(root + '/v1/models', { headers: { Authorization: 'Bearer ' + String(process.env.KAGGLE_PROXY_API_KEY || '').trim() }, signal: AbortSignal.timeout(15000) });
-        const raw = await response.text();
-        if (!response.ok) throw new Error('HTTP ' + response.status);
-        const data = JSON.parse(raw);
-        const models = (Array.isArray(data.data) ? data.data : []).map(x => String(x && x.id || '').trim()).filter(Boolean).slice(0, 9);
+        const models = await getKaggleModels();
         if (!models.length) throw new Error('לא נמצאו מודלים זמינים');
         s.availableModels = models;
         s.modelPage = 0;
