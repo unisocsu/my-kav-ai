@@ -156,12 +156,20 @@ app.post('/v1/sessions', async (req, res) => {
       body: JSON.stringify({ title }),
       onResponse: diagnostic => console.info('[opencode-worker] session create response:', diagnostic)
     });
-    const sessionId = session && typeof session.id === 'string' ? session.id : '';
+    // OpenCode wraps successful resource responses in { data: ... }.
+    // Keep compatibility with direct and alternate envelope shapes as well.
+    const sessionPayload = session && typeof session === 'object'
+      ? (session.data && typeof session.data === 'object' ? session.data
+        : session.session && typeof session.session === 'object' ? session.session
+          : session.result && typeof session.result === 'object' ? session.result
+            : session)
+      : null;
+    const sessionId = typeof sessionPayload?.id === 'string' ? sessionPayload.id : '';
     if (!sessionId) {
-      console.error('[opencode-worker] session create response had no top-level session.id');
+      console.error('[opencode-worker] session create response did not contain a usable id');
       return res.status(502).json({ error: 'session_id_missing', message: 'OpenCode created no readable session id; inspect sanitized worker diagnostics' });
     }
-    res.status(201).json({ id: sessionId, title: session.title || title });
+    res.status(201).json({ id: sessionId, title: sessionPayload.title || title });
   } catch (error) {
     res.status(error.status || 502).json({ error: 'session_create_failed', message: error.message, details: error.details });
   }
