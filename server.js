@@ -2717,6 +2717,45 @@ async function turnStep(s, q, id, T0) {
       return tapAny(s, 't-' + KB_MORE);
     }
   }
+  if (s.mode === 'opencode_permission') {
+    const d = digitsOf(q[s.p]);
+    if (!['1', '2', '3', '4'].includes(d)) return tapAny(s, 't-' + sp('בחירה לא תקינה. לאישור הקש 1, לדחייה 2, לאישור תמידי 3, לעצירה 4'));
+    if (d === '4') {
+      await OPENCODE.interrupt(s.opencodeSessionId).catch(e => console.error(id, 'OpenCode interrupt failed:', e.message));
+      s.pendingPermission = null;
+      s.mode = 'menu';
+      return tapAny(s, 't-' + sp('נשלחה בקשה לעצור את הפעולה ב-OpenCode'));
+    }
+    const pending = s.pendingPermission;
+    if (!pending || !pending.requestId || !s.opencodeSessionId) {
+      s.pendingPermission = null; s.mode = 'menu';
+      return tapAny(s, 't-' + sp('בקשת האישור כבר אינה זמינה'));
+    }
+    try {
+      const decision = d === '1' ? 'once' : d === '2' ? 'reject' : 'always';
+      await OPENCODE.replyPermission(s.opencodeSessionId, pending.requestId, decision);
+      const result = await OPENCODE.waitMessage(s.opencodeSessionId);
+      s.pendingPermission = null;
+      const answer = String(result.text || '').trim();
+      if (!answer) throw new Error('OpenCode returned an empty reply after permission decision');
+      s.save = { qt: 'אישור פעולה ב-OpenCode', at: answer };
+      s.h.push({ role: 'model', parts: [{ text: answer }] });
+      if (s.h.length > 12) s.h = s.h.slice(-12);
+      let pcm = null;
+      try { pcm = await tts(answer, Date.now() + BUDGET, { voice: voiceFor(s.vc), pace: s.pace, style: s.style }); }
+      catch (e) { console.error(id, 'OpenCode permission reply TTS failed:', e.message); }
+      s.mode = 'menu';
+      if (!pcm) return tapAny(s, 't-' + (sp(answer) || ERR));
+      const rn = 'r' + s.e + 'p' + s.n;
+      await upload(rn, pcm, Date.now() + 30000, s.d, 30000);
+      s.r = rn;
+      return ansFor(s, 'f-' + s.d + '/' + rn);
+    } catch (e) {
+      console.error(id, 'OpenCode permission handling failed:', e.message);
+      s.pendingPermission = null; s.mode = 'menu';
+      return tapAny(s, 't-' + problemSay(s, e, 'לא הצלחתי להשלים את אישור הפעולה'));
+    }
+  }
   if (s.mode === 'provider') {
     const d = digitsOf(q[s.p]);
     if (d === '1') { s.textProvider = 'gemini'; s.textModel = ''; s.mode = 'menu'; return tapAny(s, 't-' + sp('נבחר ג׳מיני')); }
@@ -3040,7 +3079,15 @@ async function holdStep(s, id) {
 async function doTurn(s, q, id, T0, typed) {
   const ask = pre => tapAny(s, pre);
   // after the answer the caller is invited to type or record the next question
-  const more = pre => ansFor(s, pre);
+  const more = pre => {
+    if (!s.pendingPermission) return ansFor(s, pre);
+    s.n++;
+    s.mode = 'opencode_permission';
+    s.p = 'P' + s.e + s.n;
+    const detail = String(s.pendingPermission.detail || 'פעולת מערכת').slice(0, 180);
+    const prompt = sp('OpenCode מבקש אישור לפעולה: ' + detail + '. לאישור חד פעמי הקש 1. לדחייה הקש 2. לאישור תמידי לפעילות הזאת הקש 3. לעצירת התהליך הקש 4');
+    return 'read=' + dn(s) + pre + '.t-' + prompt + '=' + s.p + ',no,1,1,' + WAIT_SEC + TAP_EMPTY;
+  };
   const deadline = T0 + BUDGET;
   const qn = s.name;
   try {
@@ -3108,9 +3155,21 @@ async function doTurn(s, q, id, T0, typed) {
       ].join('\\n\\n');
       announce(s, 'מעביר את השאלה ל-OpenCode');
       const reply = await OPENCODE.sendMessage(sessionId, prompt);
-      text = String(reply.text || '').trim();
-      if (!text) throw new Error('OpenCode returned an empty answer');
-      console.log(id, 'OpenCode turn completed', reply.model || 'model not reported', text.length, 'characters');
+      if (reply.permission) {
+        const permission = reply.permission;
+        const permissionData = permission.permission || permission;
+        const patterns = permissionData.patterns || permission.patterns || permission.resources || [];
+        const detail = Array.isArray(patterns) ? patterns.join(', ') : String(patterns || permissionData.action || 'פעולת מערכת');
+        const requestId = permission.id || permission.requestID || permission.permissionID;
+        if (!requestId) throw new Error('OpenCode permission request did not include a request id');
+        s.pendingPermission = { requestId: String(requestId), detail: detail || permissionData.action || 'פעולת מערכת' };
+        text = 'אני צריך את אישורך לפני ביצוע הפעולה הבאה: ' + s.pendingPermission.detail + '.';
+        console.log(id, 'OpenCode permission requested', permissionData.action || 'unknown action', s.pendingPermission.requestId);
+      } else {
+        text = String(reply.text || '').trim();
+        if (!text) throw new Error('OpenCode returned an empty answer');
+        console.log(id, 'OpenCode turn completed', reply.model || 'model not reported', text.length, 'characters');
+      }
     } else {
       const a = await askModel((s.len === 'short' ? answerSys + SHORT_NOTE : answerSys), [...(s.base || []), ...s.h.slice(-8), { role: 'user', parts: [userPart] }], deadline, s);
       const parts = (((a.candidates || [])[0] || {}).content || {}).parts || [];
