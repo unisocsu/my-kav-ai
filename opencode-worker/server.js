@@ -164,7 +164,7 @@ app.post('/v1/sessions/:id/messages', async (req, res) => {
     let completed = false;
     while (!completed) {
       const pending = await internal('/api/session/' + encodeURIComponent(id) + '/permission');
-      const requests = Array.isArray(pending) ? pending : (pending?.items || pending?.requests || []);
+      const requests = Array.isArray(pending) ? pending : (pending?.items || pending?.requests || (pending?.id ? [pending] : []));
       if (requests.length) {
         awaitingPermission = true;
         waitPromise.catch(() => {});
@@ -224,6 +224,7 @@ app.post('/v1/sessions/:id/wait', async (req, res) => {
   } catch (error) {
     res.status(error.name === 'TimeoutError' ? 504 : (error.status || 502)).json({ error: 'opencode_wait_failed', message: error.message });
   } finally {
+    pendingWaits.delete(id);
     busy.delete(id);
   }
 });
