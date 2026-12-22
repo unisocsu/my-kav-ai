@@ -2696,6 +2696,10 @@ async function turnStep(s, q, id, T0) {
     // 1 or 2 pressed while the answer is prepared: the next question is recorded (1) or typed (2)
     const hd = digitsOf(q['H' + s.e + s.hn]);
     if (hd === '1') s.last = 'rec'; else if (hd === '2') s.last = 'type';
+    else if (hd === '4' && s.textProvider === 'opencode' && s.opencodeSessionId) {
+      await OPENCODE.interrupt(s.opencodeSessionId).catch(e => console.error(id, 'OpenCode stop failed:', e.message));
+      announce(s, 'עוצר את הפעולה ב-OpenCode');
+    }
     return holdStep(s, id);
   }
   if (s.mode === 'player') return playerStep(s, q, id, T0);
