@@ -22,6 +22,7 @@ let child;
 let ready = false;
 let startupError = '';
 const busy = new Set();
+const pendingWaits = new Map();
 
 function equalSecret(a, b) {
   const x = Buffer.from(String(a || ''));
@@ -148,28 +149,80 @@ app.post('/v1/sessions/:id/messages', async (req, res) => {
   if (!message || message.length > 12000) return res.status(400).json({ error: 'invalid_message', maxLength: 12000 });
   if (busy.has(id)) return res.status(409).json({ error: 'session_busy' });
   busy.add(id);
+  let awaitingPermission = false;
   try {
     await internal('/api/session/' + encodeURIComponent(id) + '/prompt', {
       method: 'POST',
       body: JSON.stringify({ parts: [{ type: 'text', text: message }] }),
       signal: AbortSignal.timeout(15000)
     });
-    await internal('/api/experimental/session/' + encodeURIComponent(id) + '/wait', {
+    const waitPromise = internal('/api/experimental/session/' + encodeURIComponent(id) + '/wait', {
       method: 'POST',
       signal: AbortSignal.timeout(TURN_TIMEOUT_MS)
     });
+    pendingWaits.set(id, waitPromise);
+    let completed = false;
+    while (!completed) {
+      const pending = await internal('/api/session/' + encodeURIComponent(id) + '/permission');
+      const requests = Array.isArray(pending) ? pending : (pending?.items || pending?.requests || []);
+      if (requests.length) {
+        awaitingPermission = true;
+        waitPromise.catch(() => {});
+        return res.status(202).json({ sessionId: id, permission: requests[0] });
+      }
+      completed = await Promise.race([
+        waitPromise.then(() => true),
+        new Promise(resolve => setTimeout(() => resolve(false), 500))
+      ]);
+    }
+    pendingWaits.delete(id);
     const result = await internal('/api/session/' + encodeURIComponent(id) + '/message?limit=30&order=desc&type=assistant');
     const messages = Array.isArray(result) ? result : (result?.items || result?.messages || []);
     const latest = messages.find(item => item?.info?.role === 'assistant' || item?.type === 'assistant' || item?.info?.type === 'assistant');
     const content = latest?.parts || latest?.content || latest?.info?.content || [];
     const text = Array.isArray(content)
-      ? content.filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\n').trim()
+      ? content.filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\\n').trim()
       : String(latest?.text || '');
     if (!text) return res.status(502).json({ error: 'empty_assistant_reply', message: 'OpenCode completed without a readable text reply' });
     res.json({ sessionId: id, text, model: latest?.info?.model || latest?.model || null });
   } catch (error) {
     const status = error.name === 'TimeoutError' ? 504 : (error.status || 502);
     res.status(status).json({ error: 'opencode_turn_failed', message: error.message, details: error.details });
+  } finally {
+    if (!awaitingPermission) busy.delete(id);
+  }
+});
+
+app.post('/v1/sessions/:id/permissions/:requestId/reply', async (req, res) => {
+  const id = String(req.params.id || '');
+  const requestId = String(req.params.requestId || '');
+  const reply = String(req.body?.reply || '');
+  if (!/^[A-Za-z0-9_-]{4,128}$/.test(id) || !/^[A-Za-z0-9_-]{4,128}$/.test(requestId)) return res.status(400).json({ error: 'invalid_permission_id' });
+  if (!['once', 'always', 'reject'].includes(reply)) return res.status(400).json({ error: 'invalid_permission_reply' });
+  try {
+    await internal('/api/session/' + encodeURIComponent(id) + '/permission/' + encodeURIComponent(requestId) + '/reply', { method: 'POST', body: JSON.stringify({ reply }) });
+    res.json({ ok: true, reply });
+  } catch (error) {
+    res.status(error.status || 502).json({ error: 'permission_reply_failed', message: error.message });
+  }
+});
+
+app.post('/v1/sessions/:id/wait', async (req, res) => {
+  const id = String(req.params.id || '');
+  if (!/^[A-Za-z0-9_-]{4,128}$/.test(id)) return res.status(400).json({ error: 'invalid_session_id' });
+  try {
+    const waiting = pendingWaits.get(id) || internal('/api/experimental/session/' + encodeURIComponent(id) + '/wait', { method: 'POST', signal: AbortSignal.timeout(TURN_TIMEOUT_MS) });
+    await waiting;
+    pendingWaits.delete(id);
+    const result = await internal('/api/session/' + encodeURIComponent(id) + '/message?limit=30&order=desc&type=assistant');
+    const messages = Array.isArray(result) ? result : (result?.items || result?.messages || []);
+    const latest = messages.find(item => item?.info?.role === 'assistant' || item?.type === 'assistant' || item?.info?.type === 'assistant');
+    const content = latest?.parts || latest?.content || latest?.info?.content || [];
+    const text = Array.isArray(content) ? content.filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\\n').trim() : String(latest?.text || '');
+    if (!text) return res.status(502).json({ error: 'empty_assistant_reply' });
+    res.json({ sessionId: id, text, model: latest?.info?.model || latest?.model || null });
+  } catch (error) {
+    res.status(error.name === 'TimeoutError' ? 504 : (error.status || 502)).json({ error: 'opencode_wait_failed', message: error.message });
   } finally {
     busy.delete(id);
   }
