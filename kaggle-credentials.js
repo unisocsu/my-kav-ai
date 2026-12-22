@@ -31,6 +31,16 @@ function scheduleRefresh() {
   if (refreshTimer.unref) refreshTimer.unref();
 }
 
+function scheduleRetry(delayMs = 30000) {
+  if (refreshTimer) clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    getKaggleCredentials(true).catch(error => {
+      console.error('[kaggle] credential refresh retry failed:', error.message);
+    });
+  }, delayMs);
+  if (refreshTimer.unref) refreshTimer.unref();
+}
+
 async function refreshCredentials() {
   if (refreshPromise) return refreshPromise;
   refreshPromise = (async () => {
@@ -74,9 +84,10 @@ async function getKaggleCredentials(forceRefresh = false) {
     // A still-valid credential may continue serving while a proactive refresh is retried.
     if (current && current.expiresAt - Date.now() > 30000 && !forceRefresh) {
       console.error('[kaggle] refresh failed; continuing with the still-valid proxy key:', error.message);
-      scheduleRefresh();
+      scheduleRetry(30000);
       return current;
     }
+    scheduleRetry(30000);
     throw error;
   }
 }
