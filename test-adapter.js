@@ -36,6 +36,21 @@ assert.equal(parseToolCalls('{"tool_calls":[{"function":{"name":"not_allowed","a
     const result = await generate({ contents: [{ role: 'user', parts: [{ text: 'hello' }] }] }, Date.now() + 10000, 'chosen-model');
     assert.equal(sent.model, 'chosen-model');
     assert.equal(result.candidates[0].content.parts[0].text, 'works');
+    let refreshes = 0, requests = 0;
+    const retryGenerate = createKaggleTextGen({ getCredentials: async force => {
+      if (force) refreshes++;
+      return { url: 'https://example.test', apiKey: force ? 'fresh-key' : 'expired-key', defaultModel: 'default-model', models: ['default-model'] };
+    }});
+    global.fetch = async (_url, options) => {
+      requests++;
+      if (options.headers.Authorization === 'Bearer expired-key')
+        return { ok: false, status: 401, text: async () => 'expired' };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'retried' } }] }) };
+    };
+    const retried = await retryGenerate({ contents: [{ role: 'user', parts: [{ text: 'hello' }] }] }, Date.now() + 10000);
+    assert.equal(requests, 2);
+    assert.equal(refreshes, 1);
+    assert.equal(retried.candidates[0].content.parts[0].text, 'retried');
   } finally {
     global.fetch = originalFetch;
   }
