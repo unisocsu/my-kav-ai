@@ -9,7 +9,7 @@ const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '64kb' }));
 
-const PORT = Number(process.env.PORT || 10000);
+const PORT = Number(process.env.OPENCODE_WORKER_PORT || 10001);
 const API_TOKEN = String(process.env.OPENCODE_WORKER_TOKEN || '');
 const INTERNAL_PORT = Number(process.env.OPENCODE_INTERNAL_PORT || 4096);
 const INTERNAL_USER = String(process.env.OPENCODE_SERVER_USERNAME || 'opencode');
