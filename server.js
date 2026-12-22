@@ -25,6 +25,9 @@ const { spawn } = require('child_process');
 const { AsyncLocalStorage } = require('async_hooks');
 const { createKaggleTextGen } = require('./kaggle-openai');
 const { getKaggleCredentials, getKaggleModels } = require('./kaggle-credentials');
+const { createOpenCodeClient } = require('./opencode-client');
+const OPENCODE = createOpenCodeClient();
+const opencodeSessions = new Map();
 // ffmpeg comes from the ffmpeg-static package (no system install needed); without it only mp3/wav files can be played
 const FFMPEG = process.env.FFMPEG_PATH || (() => { try { return require('ffmpeg-static'); } catch (e) { return null; } })();
 const app = express();
@@ -2564,7 +2567,7 @@ const KB_SHORT = sp('הקלד את השאלה ובסיום הקש סולמית')
 const MENU = sp('להקלטה הקש 1 להקלדה הקש 2 לבחירת מודל הקש 3');
 // the menu of the opening message (after the greeting)
 const MENU_OPEN = sp('להקלטת שאלה הקש 1 להקלדה הקש 2 לבחירת מודל הקש 3');
-const PROVIDER_MENU = sp('לבחירת ג׳מיני הקש 1 לבחירת קאגל הקש 2');
+const PROVIDER_MENU = sp('לבחירת ג׳מיני הקש 1 לבחירת קאגל הקש 2 לבחירת OpenCode הקש 3');
 const WAIT_SEC = Math.min(15, Math.max(2, parseInt(process.env.INPUT_WAIT_SEC, 10) || 7));
 // Yemot does not accept 0 as the minimum of digits: silence is allowed with the "allow empty" fields (Ok + the value that is sent instead of digits)
 const EMPTY = 'None';
@@ -2717,6 +2720,18 @@ async function turnStep(s, q, id, T0) {
   if (s.mode === 'provider') {
     const d = digitsOf(q[s.p]);
     if (d === '1') { s.textProvider = 'gemini'; s.textModel = ''; s.mode = 'menu'; return tapAny(s, 't-' + sp('נבחר ג׳מיני')); }
+    if (d === '3') {
+      try {
+        const health = await OPENCODE.health();
+        if (!health.ok) throw new Error(health.startupError || 'OpenCode worker is unavailable');
+        s.textProvider = 'opencode'; s.textModel = ''; s.mode = 'menu';
+        return tapAny(s, 't-' + sp('נבחר OpenCode. השיחה תועבר למנוע OpenCode'));
+      } catch (e) {
+        console.error('OpenCode health check failed:', e.message);
+        s.mode = 'menu';
+        return tapAny(s, 't-' + sp('OpenCode אינו זמין כרגע'));
+      }
+    }
     if (d === '2') {
       try {
         const models = await getKaggleModels();
@@ -3046,8 +3061,8 @@ async function doTurn(s, q, id, T0, typed) {
         // nobody spoke: back to the menu (three menus without a choice end the call), so an idle line does not keep asking Gemini
         if (lvl >= 0 && lvl < SILENCE_LEVEL) { s.last = ''; s.save = null; return ask('t-' + AGAIN); }
       }
-      if (s.textProvider === 'kaggle') {
-        // Gemini is used only to turn the caller's recording into text; the selected Kaggle model writes the answer.
+      if (s.textProvider === 'kaggle' || s.textProvider === 'opencode') {
+        // Gemini transcribes the recording; the selected text provider generates the answer.
         const tr = await gem(TEXT_MODEL, {
           contents: [{ role: 'user', parts: [
             { inlineData: { mimeType: 'audio/wav', data: audio.toString('base64') } },
@@ -3061,7 +3076,7 @@ async function doTurn(s, q, id, T0, typed) {
         console.log(id, '[transcription] Gemini returned:', JSON.stringify({ text: transcript, finishReason: trCandidate.finishReason || null, promptFeedback: tr.promptFeedback || null }));
         if (!transcript) throw new Error('Gemini audio transcription returned empty text (see [transcription] log above)');
         userPart = { text: 'תמלול ההקלטה של המשתמש: ' + transcript };
-        console.log(id, 'audio transcribed by Gemini; answer routed to Kaggle model', s.textModel || '(default)');
+        console.log(id, 'audio transcribed by Gemini; answer routed to', s.textProvider, s.textModel || '(default)');
       } else {
         userPart = { inlineData: { mimeType: 'audio/wav', data: audio.toString('base64') } };
       }
@@ -3073,10 +3088,35 @@ async function doTurn(s, q, id, T0, typed) {
     const answerSys = s.textProvider === 'kaggle'
       ? s.sys.replace(TRANSCRIBE_HINT, '') + ' זהותך היא מודל השפה שנבחר דרך Kaggle Model Proxy, ושם המודל שנבחר הוא ' + (s.textModel || 'מודל ברירת המחדל של Kaggle') + '. אם המשתמש שואל מי אתה או איזה מודל עונה לו, הצג במדויק את שם מודל השפה הזה. הבהר ש-Gemini משמש כאן רק לתמלול ההקלטה ולהקראת התשובה, ולא ליצירת התשובה. אל תציג את עצמך כ-Gemini ואל תטען שאתה מודל הקול. אל תמציא שם מודל אחר.'
       : s.sys;
-    const a = await askModel((s.len === 'short' ? answerSys + SHORT_NOTE : answerSys), [...(s.base || []), ...s.h.slice(-8), { role: 'user', parts: [userPart] }], deadline, s);
-    const parts = (((a.candidates || [])[0] || {}).content || {}).parts || [];
-    let text = parts.filter(p => !p.thought).map(p => p.text || '').join('').trim();
-    if (!text) throw new Error('empty answer ' + JSON.stringify((a.promptFeedback || {})).slice(0, 100));
+    let text = '';
+    if (s.textProvider === 'opencode') {
+      const callerKey = String(s.ph || s.e || 'anonymous').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80) || s.e;
+      let sessionId = s.opencodeSessionId || opencodeSessions.get(callerKey);
+      if (!sessionId) {
+        const created = await OPENCODE.createSession('שיחת טלפון ' + callerKey);
+        sessionId = created.id;
+        s.opencodeSessionId = sessionId;
+        opencodeSessions.set(callerKey, sessionId);
+      }
+      const question = String(tq || transcript || '').trim();
+      if (!question) throw new Error('OpenCode received an empty question');
+      const prompt = [
+        'אתה העוזר הקולי של קו AI. השב בעברית טבעית וברורה, אלא אם המשתמש מבקש שפה אחרת.',
+        'התייחס להודעה הבאה כהודעת המשתמש בשיחה רציפה. Gemini משמש רק לתמלול ולהקראת התשובה.',
+        'נסח תשובה שנוח להאזין לה בטלפון. הימנע מטבלאות ומעיצוב Markdown מורכב.',
+        question
+      ].join('\\n\\n');
+      announce(s, 'מעביר את השאלה ל-OpenCode');
+      const reply = await OPENCODE.sendMessage(sessionId, prompt);
+      text = String(reply.text || '').trim();
+      if (!text) throw new Error('OpenCode returned an empty answer');
+      console.log(id, 'OpenCode turn completed', reply.model || 'model not reported', text.length, 'characters');
+    } else {
+      const a = await askModel((s.len === 'short' ? answerSys + SHORT_NOTE : answerSys), [...(s.base || []), ...s.h.slice(-8), { role: 'user', parts: [userPart] }], deadline, s);
+      const parts = (((a.candidates || [])[0] || {}).content || {}).parts || [];
+      text = parts.filter(p => !p.thought).map(p => p.text || '').join('').trim();
+      if (!text) throw new Error('empty answer ' + JSON.stringify((a.promptFeedback || {})).slice(0, 100));
+    }
     const ctl = parseCtl(text);
     text = ctl.text || 'בסדר';
     if (ctl.ctl.voice === 'male' || ctl.ctl.voice === 'female' || VOICE_ID[ctl.ctl.voice]) s.vc = ctl.ctl.voice;
