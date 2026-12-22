@@ -9,7 +9,7 @@ const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '64kb' }));
 
-const PORT = Number(process.env.PORT || 10000);
+const PORT = Number(process.env.OPENCODE_WORKER_PORT || 10001);
 const API_TOKEN = String(process.env.OPENCODE_WORKER_TOKEN || '');
 const INTERNAL_PORT = Number(process.env.OPENCODE_INTERNAL_PORT || 4096);
 const INTERNAL_USER = String(process.env.OPENCODE_SERVER_USERNAME || 'opencode');
@@ -243,7 +243,7 @@ app.post('/v1/sessions/:id/interrupt', async (req, res) => {
   }
 });
 
-app.listen(PORT, '0.0.0.0', async () => {
+app.listen(PORT, '127.0.0.1', async () => {
   console.log('[opencode-worker] listening on port ' + PORT);
   try {
     await waitUntilReady();

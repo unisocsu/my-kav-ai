@@ -5,7 +5,7 @@ on:
     branches: [main, master, refactor/skills-architecture]
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [feature/opencode-voice-channel, feature/opencode-voice-channel-rebased]
+    branches: [feature/opencode-voice-channel, feature/opencode-voice-channel-rebased, feature/opencode-same-container]
 
 jobs:
   tests-and-image:
@@ -20,6 +20,6 @@ jobs:
       - name: Run tests
         run: npm test
       - name: Check JavaScript syntax
-        run: node --check server.js && node --check opencode-client.js && node --check opencode-worker/server.js
-      - name: Build isolated OpenCode worker image
-        run: docker build -f Dockerfile.opencode -t my-kav-ai-opencode-worker:test .
+        run: node --check server.js && node --check opencode-client.js && node --check opencode-worker/server.js && node --check start.js
+      - name: Build combined phone API and OpenCode image
+        run: docker build -f Dockerfile -t my-kav-ai-combined:test .
