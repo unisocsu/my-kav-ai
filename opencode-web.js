@@ -18,7 +18,7 @@ $('sendBtn').onclick=send;$('newBtn').onclick=async()=>{try{await newSession()}c
 function safeEqual(a,b){const x=Buffer.from(String(a||'')),y=Buffer.from(String(b||''));return x.length===y.length&&crypto.timingSafeEqual(x,y)}
 function createOpenCodeWeb(){
  const router=express.Router(),client=createOpenCodeClient();
- const password=String(process.env.OPENCODE_WEB_PASSWORD||process.env.OPENCODE_SERVER_PASSWORD||'');
+ const password=String(process.env.OPENCODE_WEB_PASSWORD||process.env.OPENCODE_WORKER_TOKEN||'');
  router.use((req,res,next)=>{
   res.set('Cache-Control','no-store');res.set('X-Content-Type-Options','nosniff');res.set('Referrer-Policy','no-referrer');
   if(!password)return res.status(503).send('OpenCode web access is not configured.');
