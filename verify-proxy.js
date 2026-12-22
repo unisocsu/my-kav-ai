@@ -1,5 +1,5 @@
 'use strict';
-const base=String(process.env.KAGGLE_PROXY_URL||'').trim().replace(/\\/+$/,'');
+const base=String(process.env.KAGGLE_PROXY_URL||'').trim().replace(/\/+$/,'');
 const key=String(process.env.KAGGLE_PROXY_API_KEY||'').trim();
 const model=String(process.env.KAGGLE_PROXY_MODEL||'').trim();
 if(!base||!model){console.error('Set KAGGLE_PROXY_URL and KAGGLE_PROXY_MODEL.');process.exit(2);}
