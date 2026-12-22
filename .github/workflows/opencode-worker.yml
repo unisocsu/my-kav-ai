@@ -1,0 +1,25 @@
+name: OpenCode voice worker checks
+
+on:
+  pull_request:
+    branches: [main, master, refactor/skills-architecture]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [feature/opencode-voice-channel]
+
+jobs:
+  tests-and-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install phone server dependencies
+        run: npm install --no-audit --no-fund
+      - name: Run tests
+        run: npm test
+      - name: Check JavaScript syntax
+        run: node --check server.js && node --check opencode-client.js && node --check opencode-worker/server.js
+      - name: Build isolated OpenCode worker image
+        run: docker build -f Dockerfile.opencode -t my-kav-ai-opencode-worker:test .
