@@ -330,12 +330,15 @@ const thinkIdx = {};
 const downUntil = {};
 const DOWN_MS = 120000;
 async function textGen(body, deadline) {
-  // Kaggle Benchmarks endpoint is text-only; keep requests carrying uploaded media on Gemini.
+  // The caller may choose a provider/model for this call; media stays on Gemini.
+  const caller = sessAls.getStore();
   const hasInlineData = (body && body.contents || []).some(c =>
     (c.parts || []).some(p => p.inlineData || p.fileData)
   );
-  if (TEXT_PROVIDER === 'kaggle' && !hasInlineData) return KAGGLE_TEXT(body, deadline);
-  const models = TEXT_FALLBACK ? [TEXT_MODEL, TEXT_FALLBACK] : [TEXT_MODEL];
+  const provider = caller && caller.textProvider || TEXT_PROVIDER;
+  const selectedModel = caller && caller.textModel || '';
+  if (provider === 'kaggle' && !hasInlineData) return KAGGLE_TEXT(body, deadline, selectedModel || undefined);
+  const models = selectedModel ? [selectedModel] : (TEXT_FALLBACK ? [TEXT_MODEL, TEXT_FALLBACK] : [TEXT_MODEL]);
   let lastErr;
   for (let m = 0; m < models.length; m++) {
     const model = models[m];
@@ -2565,7 +2568,8 @@ const KB_START = sp('הקלד את השאלה. כל אות לפי מקומה ע�
 const KB_SHORT = sp('הקלד את השאלה ובסיום הקש סולמית');
 const MENU = sp('להקלטה הקש 1 להקלדה הקש 2');
 // the menu of the opening message (after the greeting)
-const MENU_OPEN = sp('להקלטת שאלה הקש 1 להקלדה הקש 2');
+const MENU_OPEN = sp('להקלטת שאלה הקש 1 להקלדה הקש 2 לבחירת מודל הקש 3');
+const PROVIDER_MENU = sp('לבחירת ג׳מיני הקש 1 לבחירת קאגל הקש 2');
 const WAIT_SEC = Math.min(15, Math.max(2, parseInt(process.env.INPUT_WAIT_SEC, 10) || 7));
 // Yemot does not accept 0 as the minimum of digits: silence is allowed with the "allow empty" fields (Ok + the value that is sent instead of digits)
 const EMPTY = 'None';
@@ -2715,8 +2719,41 @@ async function turnStep(s, q, id, T0) {
       return tapAny(s, 't-' + KB_MORE);
     }
   }
+  if (s.mode === 'provider') {
+    const d = digitsOf(q[s.p]);
+    if (d === '1') { s.textProvider = 'gemini'; s.textModel = ''; s.mode = 'menu'; return tapAny(s, 't-' + sp('נבחר ג׳מיני')); }
+    if (d === '2') {
+      try {
+        const base = String(process.env.KAGGLE_PROXY_URL || '').trim().replace(/\\/+$/, '');
+        const root = base.replace(/\\/v1(?:\\/.*)?$/i, '');
+        if (!root) throw new Error('KAGGLE_PROXY_URL לא הוגדר');
+        const response = await fetch(root + '/v1/models', { headers: { Authorization: 'Bearer ' + String(process.env.KAGGLE_PROXY_API_KEY || '').trim() }, signal: AbortSignal.timeout(15000) });
+        const raw = await response.text();
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const data = JSON.parse(raw);
+        const models = (Array.isArray(data.data) ? data.data : []).map(x => String(x && x.id || '').trim()).filter(Boolean).slice(0, 9);
+        if (!models.length) throw new Error('לא נמצאו מודלים זמינים');
+        s.availableModels = models;
+        s.mode = 'model';
+        s.n++; s.p = 'K' + s.e + s.n;
+        const spoken = models.map((m, i) => (i + 1) + ' ' + m).join('. ');
+        return 'read=t-' + sp('בחר מודל. ' + spoken) + '=' + s.p + ',no,1,1,' + WAIT_SEC + TAP_EMPTY;
+      } catch (e) { console.error('Kaggle models list failed:', e.message); s.mode = 'menu'; return tapAny(s, 't-' + sp('לא הצלחתי לטעון את רשימת המודלים של קאגל')); }
+    }
+    s.mode = 'menu'; return tapAny(s, 't-' + sp('בחירה לא תקינה'));
+  }
+  if (s.mode === 'model') {
+    const d = digitsOf(q[s.p]);
+    const index = Number(d) - 1;
+    if (d && /^\\d$/.test(d) && s.availableModels && s.availableModels[index]) {
+      s.textProvider = 'kaggle'; s.textModel = s.availableModels[index]; s.mode = 'menu';
+      return tapAny(s, 't-' + sp('נבחר מודל קאגל ' + s.textModel));
+    }
+    s.mode = 'provider'; return tapAny(s, 't-' + sp('בחירה לא תקינה'), PROVIDER_MENU);
+  }
   if (s.mode === 'menu') {
     const d = digitsOf(q[s.p]);
+    if (d === '3') { s.n++; s.mode = 'provider'; s.p = 'K' + s.e + s.n; return 'read=t-' + PROVIDER_MENU + '=' + s.p + ',no,1,1,' + WAIT_SEC + TAP_EMPTY; }
     if (d === '1') { s.miss = 0; s.last = 'rec'; return askFor(s, recPre(s)); }
     if (d === '2') { s.miss = 0; s.last = 'type'; s.buf = ''; const help = s.kbSeen ? KB_SHORT : KB_START; s.kbSeen = true; return kbAsk(s, 't-' + help); }
     s.miss = (s.miss || 0) + 1;
