@@ -7,9 +7,8 @@ ENV PYTHONUNBUFFERED=1 \
     HOME=/var/lib/opencode/home \
     OPENCODE_WORKSPACE=/var/lib/opencode/workspaces/default \
     OPENCODE_INTERNAL_PORT=4096 \
-    OPENCODE_WORKER_URL=http://127.0.0.1:10000 \
-    PORT=10000
-
+    OPENCODE_WORKER_PORT=10001 \
+    OPENCODE_WORKER_URL=http://127.0.0.1:10001
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates git curl \
     && python3 -m venv /opt/kaggle-venv \
