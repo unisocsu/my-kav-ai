@@ -18,6 +18,7 @@ WORKDIR /app
 COPY opencode-worker/package.json ./package.json
 RUN npm install --omit=dev --no-audit --no-fund
 COPY opencode-worker/server.js ./server.js
+COPY opencode-worker/opencode.json /var/lib/opencode/workspaces/default/opencode.json
 RUN chown -R node:node /app
 
 USER node
