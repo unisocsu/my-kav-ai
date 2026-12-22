@@ -38,4 +38,4 @@ Create a separate **Private Service** from this repository with Docker runtime, 
 
 ## Persistence and safety
 
-Mount a Render persistent disk at `/var/lib/opencode` to retain CLI state, sessions, and workspaces across deploys. The phone-facing server must still enforce its own Bash/command approval policy; the worker's private network and bearer token are not substitutes for command-level permissions.
+Mount a Render persistent disk at `/var/lib/opencode` to retain CLI state, sessions, and workspaces across deploys. The bundled OpenCode policy allows only basic workspace inspection commands without approval. Other shell commands request permission; the phone now relays these requests to the caller: 1 = allow once, 2 = reject, 3 = allow the proposed activity always, 4 = interrupt. `sudo` is hard-denied, `.env` reads are denied, and external directories are denied. Review the exact OpenCode permission patterns before relying on an 'always' approval.
