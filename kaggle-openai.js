@@ -120,7 +120,7 @@ function createKaggleTextGen(config) {
       credentials = await getCredentials(attempt === 1);
       const endpoint = normalizeEndpoint(credentials.url);
       if (!endpoint) throw new Error('Kaggle Model Proxy URL is missing');
-      const selectedModel = String(modelOverride || credentials.defaultModel || credentials.models[0] || '').trim();
+      const selectedModel = String(modelOverride || credentials.defaultModel || (credentials.models || [])[0] || '').trim();
       if (!selectedModel) throw new Error('Kaggle did not provide an available model');
       try {
         response = await fetch(endpoint, {
