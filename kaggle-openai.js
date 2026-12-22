@@ -4,8 +4,8 @@ function normalizeEndpoint(value) {
   const raw = String(value || '').trim().replace(/\/+$/, '');
   if (!raw) return '';
   if (/\/chat\/completions$/i.test(raw)) return raw;
-  if (/\/v1$/i.test(raw)) return raw + '/chat/completions';
-  return raw + '/v1/chat/completions';
+  if (/\/(?:openapi|genai|v1)$/i.test(raw)) return raw + '/chat/completions';
+  return raw + '/openapi/chat/completions';
 }
 function toOpenAIType(type) {
   const t = String(type || '').toLowerCase();
@@ -101,13 +101,9 @@ function openAIMessageToGemini(message, allowedNames) {
   return {role:'model',parts};
 }
 function createKaggleTextGen(config) {
-  const endpoint = normalizeEndpoint(config && config.endpoint);
-  const apiKey = String((config && config.apiKey) || '').trim();
-  const model = String((config && config.model) || '').trim();
+  const getCredentials = config && config.getCredentials;
   return async function kaggleTextGen(geminiBody, deadline, modelOverride) {
-    const selectedModel = String(modelOverride || model).trim();
-    if (!endpoint) throw new Error('KAGGLE_PROXY_URL is not configured');
-    if (!selectedModel) throw new Error('KAGGLE_PROXY_MODEL is not configured');
+    if (typeof getCredentials !== 'function') throw new Error('Kaggle credential manager is not configured');
     const tools = geminiToolsToOpenAI(geminiBody && geminiBody.tools);
     const allowedNames = new Set(tools.map(t => t.function.name));
     const messages = [];
@@ -116,18 +112,43 @@ function createKaggleTextGen(config) {
     if (systemText || protocol) messages.push({role:'system',content:[systemText,protocol].filter(Boolean).join('\n\n')});
     messages.push(...geminiContentsToOpenAI(geminiBody && geminiBody.contents));
     if (!messages.length) throw new Error('Kaggle Proxy request has no messages');
-    const remaining = deadline ? deadline - Date.now() : 40000;
-    if (remaining < 800) { const e = new Error('turn budget exhausted'); e.budget = true; throw e; }
-    let response;
-    try {
-      response = await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...(apiKey ? {Authorization:'Bearer '+apiKey} : {})},body:JSON.stringify({model:selectedModel,messages,max_tokens:8192,stream:false}),signal:AbortSignal.timeout(Math.min(40000,remaining))});
-    } catch (error) { if (error && error.name === 'TimeoutError') error.status = 0; throw error; }
-    const raw = await response.text(); let data = {};
+
+    const remaining = () => deadline ? deadline - Date.now() : 40000;
+    let response, raw = '', credentials;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (remaining() < 800) { const e = new Error('turn budget exhausted'); e.budget = true; throw e; }
+      credentials = await getCredentials(attempt === 1);
+      const endpoint = normalizeEndpoint(credentials.url);
+      if (!endpoint) throw new Error('Kaggle Model Proxy URL is missing');
+      const selectedModel = String(modelOverride || credentials.defaultModel || credentials.models[0] || '').trim();
+      if (!selectedModel) throw new Error('Kaggle did not provide an available model');
+      try {
+        response = await fetch(endpoint, {
+          method:'POST',
+          headers:{'Content-Type':'application/json',Authorization:'Bearer '+credentials.apiKey},
+          body:JSON.stringify({model:selectedModel,messages,max_tokens:8192,stream:false}),
+          signal:AbortSignal.timeout(Math.min(40000,remaining()))
+        });
+      } catch (error) {
+        if (error && error.name === 'TimeoutError') error.status = 0;
+        throw error;
+      }
+      raw = await response.text();
+      if ((response.status === 401 || response.status === 403) && attempt === 0) continue;
+      break;
+    }
+    let data = {};
     try { data = raw ? JSON.parse(raw) : {}; } catch (_) {}
-    if (!response.ok) { const error = new Error('Kaggle Proxy ' + response.status + ': ' + raw.replace(/\s+/g,' ').slice(0,350)); error.status=response.status; throw error; }
+    if (!response || !response.ok) {
+      const status = response ? response.status : 0;
+      const error = new Error('Kaggle Model Proxy ' + status + ': ' + raw.replace(/\s+/g,' ').slice(0,350));
+      error.status = status;
+      throw error;
+    }
     const message = data && data.choices && data.choices[0] && data.choices[0].message;
-    if (!message) throw new Error('Kaggle Proxy returned no choices[0].message');
+    if (!message) throw new Error('Kaggle Model Proxy returned no choices[0].message');
     return {candidates:[{content:openAIMessageToGemini(message,allowedNames)}]};
   };
 }
+
 module.exports = {createKaggleTextGen,normalizeEndpoint,convertSchema,geminiContentsToOpenAI,geminiToolsToOpenAI,parseToolCalls,buildToolProtocol,openAIMessageToGemini};
