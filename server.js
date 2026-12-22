@@ -336,8 +336,8 @@ async function textGen(body, deadline) {
     (c.parts || []).some(p => p.inlineData || p.fileData)
   );
   const provider = caller && caller.textProvider || TEXT_PROVIDER;
-  const selectedModel = caller && caller.textModel || '';
-  if (provider === 'kaggle' && !hasInlineData) return KAGGLE_TEXT(body, deadline, selectedModel || undefined);
+  const selectedModel = provider === 'kaggle' ? '' : (caller && caller.textModel || '');
+  if (provider === 'kaggle' && !hasInlineData) return KAGGLE_TEXT(body, deadline, caller && caller.textModel || undefined);
   const models = selectedModel ? [selectedModel] : (TEXT_FALLBACK ? [TEXT_MODEL, TEXT_FALLBACK] : [TEXT_MODEL]);
   let lastErr;
   for (let m = 0; m < models.length; m++) {
@@ -2710,7 +2710,7 @@ async function turnStep(s, q, id, T0) {
       const lm = s.h[s.h.length - 1];
       if (lm && lm.role === 'model' && lm.parts && lm.parts[0]) lm.parts[0].text += ' (המשתמש עצר את ההקראה לפני סופה)';
       // 1 = record and 2 = type right away, any other key opens the menu
-      if (d === '1' || d === '2') s.mode = 'menu';
+      if (d === '1' || d === '2' || d === '3') s.mode = 'menu';
     }
     if (s.mode === 'ans') {
       // AUTO_NEXT: no menu after an answer, the line goes straight to recording (or typing), whichever the caller chose last
@@ -2745,7 +2745,7 @@ async function turnStep(s, q, id, T0) {
   if (s.mode === 'model') {
     const d = digitsOf(q[s.p]);
     const index = Number(d) - 1;
-    if (d && /^\\d$/.test(d) && s.availableModels && s.availableModels[index]) {
+    if (d && /^\d$/.test(d) && s.availableModels && s.availableModels[index]) {
       s.textProvider = 'kaggle'; s.textModel = s.availableModels[index]; s.mode = 'menu';
       return tapAny(s, 't-' + sp('נבחר מודל קאגל ' + s.textModel));
     }
