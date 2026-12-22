@@ -3057,7 +3057,9 @@ async function doTurn(s, q, id, T0, typed) {
         }, deadline, 'text', { ms: 30000 });
         const trParts = ((((tr.candidates || [])[0] || {}).content || {}).parts || []);
         transcript = trParts.filter(p => !p.thought).map(p => p.text || '').join(' ').replace(/\s+/g, ' ').trim();
-        if (!transcript) throw new Error('Gemini audio transcription returned empty text');
+        const trCandidate = ((tr.candidates || [])[0] || {});
+        console.log(id, '[transcription] Gemini returned:', JSON.stringify({ text: transcript, finishReason: trCandidate.finishReason || null, promptFeedback: tr.promptFeedback || null }));
+        if (!transcript) throw new Error('Gemini audio transcription returned empty text (see [transcription] log above)');
         userPart = { text: 'תמלול ההקלטה של המשתמש: ' + transcript };
         console.log(id, 'audio transcribed by Gemini; answer routed to Kaggle model', s.textModel || '(default)');
       } else {
