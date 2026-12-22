@@ -9,12 +9,14 @@ ENV NODE_ENV=production \
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates git curl \
-    && npm install --global @opencode/cli@\${OPENCODE_VERSION} \
+    && npm install --global @opencode/cli@${OPENCODE_VERSION} \
     && mkdir -p /var/lib/opencode/home /var/lib/opencode/workspaces/default \
     && chown -R node:node /var/lib/opencode \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+COPY opencode-worker/package.json ./package.json
+RUN npm install --omit=dev --no-audit --no-fund
 COPY opencode-worker/server.js ./server.js
 RUN chown -R node:node /app
 
