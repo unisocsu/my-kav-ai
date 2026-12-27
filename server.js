@@ -17,6 +17,7 @@
 
 const express = require('express');
 const crypto = require('crypto');
+const { parseAccounts: parseTotpAccounts, totpAt, remainingSeconds } = require('./totp');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -795,6 +796,11 @@ const PERSONAL_ON = String(process.env.PERSONAL || '').trim().toLowerCase() !== 
 const PERSONAL_PIN = String(process.env.PERSONAL_PIN || '').replace(/\D/g, '');
 const phoneKey = p => String(p || '').replace(/\D/g, '').slice(-9);
 const PERSONAL_PHONES = String(process.env.PERSONAL_PHONES || '').split(/[\s,;]+/).map(phoneKey).filter(x => x.length >= 7);
+let TOTP_ACCOUNTS = [];
+try { TOTP_ACCOUNTS = parseTotpAccounts(process.env.TOTP_ACCOUNTS || ''); }
+catch (e) { console.error('[totp] configuration invalid:', e.message); }
+// Reuses PERSONAL_PIN and PERSONAL_PHONES; TOTP does not require Google OAuth.
+const HAS_TOTP = PERSONAL_ON && TOTP_ACCOUNTS.length > 0 && PERSONAL_PIN.length >= 4 && PERSONAL_PHONES.length > 0;
 const HAS_GOOGLE = !!(G_ID && G_SECRET && G_REFRESH);
 const HAS_PERSONAL = PERSONAL_ON && HAS_GOOGLE && PERSONAL_PIN.length >= 4 && PERSONAL_PHONES.length > 0;
 const GMAIL_API = process.env.GMAIL_API_URL || 'https://gmail.googleapis.com/gmail/v1/users/me/';
@@ -818,6 +824,10 @@ const pinFails = {};
 const pinLocked = k => (pinFails[k] = (pinFails[k] || []).filter(t => Date.now() - t < 1800000)).length >= 5;
 const needPin = s => HAS_PERSONAL && !s.auth && !s.pinSkip && !!s.ph && PERSONAL_PHONES.includes(phoneKey(s.ph)) && !pinLocked(phoneKey(s.ph));
 const PIN_ASK = sp('הקש את הקוד האישי וסולמית. לדילוג הקש סולמית');
+const totpPinAsk = (s, pre) => {
+  s.n++; s.mode = 'totp_pin'; s.p = 'TP' + s.e + s.n;
+  return 'read=' + dn(s) + pre + '=' + s.p + ',no,*,1,' + KB_WAIT + TAP_EMPTY;
+};
 const pinAsk = (s, pre) => {
   s.n++;
   s.mode = 'pin';
@@ -827,6 +837,22 @@ const pinAsk = (s, pre) => {
 function pinEq(a) {
   const x = Buffer.from(String(a)), y = Buffer.from(PERSONAL_PIN);
   return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+function totpPinStep(s, q) {
+  const k = phoneKey(s.ph), d = digitsOf(q[s.p]).replace(/\D/g, '');
+  if (!HAS_TOTP || !PERSONAL_PHONES.includes(k)) { s.mode = 'menu'; return tapAny(s, 't-' + sp('אין הרשאה להצגת קודי אימות'), MENU_OPEN); }
+  if (pinLocked(k)) { s.mode = 'menu'; return tapAny(s, 't-' + sp('הקוד נעול זמנית. לא ניתן להציג קודי אימות כרגע'), MENU_OPEN); }
+  if (pinEq(d)) {
+    pinFails[k] = [];
+    s.totpAuth = true;
+    console.log('[totp] caller authenticated');
+    return totpMenu(s, 't-' + sp('הקוד התקבל'));
+  }
+  (pinFails[k] = pinFails[k] || []).push(Date.now());
+  s.totpPinTries = (s.totpPinTries || 0) + 1;
+  console.error('[totp] incorrect PIN attempt');
+  if (s.totpPinTries >= 3 || pinLocked(k)) { s.mode = 'menu'; return tapAny(s, 't-' + sp('הקוד שגוי. הגישה לקודי האימות נדחתה'), MENU_OPEN); }
+  return totpPinAsk(s, 't-' + sp('הקוד שגוי. נסו שוב'));
 }
 function pinStep(s, q) {
   const k = phoneKey(s.ph);
@@ -2564,9 +2590,9 @@ const KB_FINAL = { 'כ': 'ך', 'מ': 'ם', 'נ': 'ן', 'פ': 'ף', 'צ': 'ץ' };
 const KB_MORE = sp('לשאלה נוספת');
 const KB_START = sp('הקלד את השאלה. כל אות לפי מקומה על המקש. בין שתי אותיות על אותו מקש הקש אחת. לרווח הקש אפס. ובסיום הקש סולמית');
 const KB_SHORT = sp('הקלד את השאלה ובסיום הקש סולמית');
-const MENU = sp('להקלטה הקש 1 להקלדה הקש 2 לבחירת מודל הקש 3');
+const MENU = sp('להקלטה הקש 1 להקלדה הקש 2 לבחירת מודל הקש 3 לקודי אימות הקש 4');
 // the menu of the opening message (after the greeting)
-const MENU_OPEN = sp('להקלטת שאלה הקש 1 להקלדה הקש 2 לבחירת מודל הקש 3');
+const MENU_OPEN = sp('להקלטת שאלה הקש 1 להקלדה הקש 2 לבחירת מודל הקש 3 לקודי אימות הקש 4');
 const PROVIDER_MENU = sp('לבחירת ג׳מיני הקש 1 לבחירת קאגל הקש 2 לבחירת OpenCode הקש 3');
 const WAIT_SEC = Math.min(15, Math.max(2, parseInt(process.env.INPUT_WAIT_SEC, 10) || 7));
 // Yemot does not accept 0 as the minimum of digits: silence is allowed with the "allow empty" fields (Ok + the value that is sent instead of digits)
@@ -2609,6 +2635,30 @@ function ensureBeep(d) {
   return beepP[d];
 }
 // the menu: 1 = record the question, 2 = type it; it is played after the opening message and after every answer
+const totpMenu = (s, pre) => {
+  s.n++;
+  s.mode = 'totp_list';
+  s.p = 'T' + s.e + s.n;
+  const choices = TOTP_ACCOUNTS.map((a, i) => (i + 1) + ' ' + sp([a.issuer, a.account].filter(Boolean).join(' '))).join('. ');
+  const prompt = [pre, 't-' + sp('בחר את השירות. ' + choices + '. לחזרה לתפריט הראשי הקש אפס')].filter(Boolean).join('.');
+  return 'read=' + dn(s) + prompt + '=' + s.p + ',no,1,1,' + WAIT_SEC + TAP_EMPTY;
+};
+async function totpListStep(s, q) {
+  const d = digitsOf(q[s.p]);
+  if (d === '0') { s.mode = 'menu'; return tapAny(s, 't-' + sp('חזרה לתפריט הראשי'), MENU_OPEN); }
+  const index = Number(d) - 1;
+  if (!/^\d$/.test(d) || index < 0 || index >= TOTP_ACCOUNTS.length) return totpMenu(s, 't-' + sp('הבחירה לא תקינה'));
+  const account = TOTP_ACCOUNTS[index];
+  let now = Date.now(), left = remainingSeconds(account, now);
+  if (left <= 4) {
+    await new Promise(resolve => setTimeout(resolve, left * 1000 + 150));
+    now = Date.now();
+    left = remainingSeconds(account, now);
+  }
+  const code = totpAt(account, now).split('').join(' ');
+  const label = [account.issuer, account.account].filter(Boolean).join(' ');
+  return totpMenu(s, 't-' + sp('הקוד עבור ' + label + ' הוא ' + code + '. תקף לעוד ' + left + ' שניות'));
+}
 const tapAny = (s, pre, menu) => {
   s.n++;
   s.mode = 'menu';
@@ -2692,6 +2742,8 @@ async function kbStep(s, q, id, T0, first) {
 // the next request of a call: decides between typing, recording and the hold music of a question that is being answered
 async function turnStep(s, q, id, T0) {
   if (s.mode === 'pin') return pinStep(s, q);
+  if (s.mode === 'totp_pin') return totpPinStep(s, q);
+  if (s.mode === 'totp_list') return totpListStep(s, q);
   if (s.job) {
     // 1 or 2 pressed while the answer is prepared: the next question is recorded (1) or typed (2)
     const hd = digitsOf(q['H' + s.e + s.hn]);
@@ -2813,6 +2865,13 @@ async function turnStep(s, q, id, T0) {
   if (s.mode === 'menu') {
     const d = digitsOf(q[s.p]);
     if (d === '3') { s.n++; s.mode = 'provider'; s.p = 'K' + s.e + s.n; return 'read=t-' + PROVIDER_MENU + '=' + s.p + ',no,1,1,' + WAIT_SEC + TAP_EMPTY; }
+    if (d === '4') {
+      const k = phoneKey(s.ph);
+      if (!HAS_TOTP) return tapAny(s, 't-' + sp('שירות קודי האימות אינו מוגדר כראוי'), MENU_OPEN);
+      if (!s.ph || !PERSONAL_PHONES.includes(k)) return tapAny(s, 't-' + sp('אין הרשאה להצגת קודי אימות'), MENU_OPEN);
+      if (s.auth || s.totpAuth) return totpMenu(s);
+      return totpPinAsk(s, 't-' + sp('לגישה לקודי האימות הקש את הקוד האישי וסולמית'));
+    }
     if (d === '1') { s.miss = 0; s.last = 'rec'; return askFor(s, recPre(s)); }
     if (d === '2') { s.miss = 0; s.last = 'type'; s.buf = ''; const help = s.kbSeen ? KB_SHORT : KB_START; s.kbSeen = true; return kbAsk(s, 't-' + help); }
     s.miss = (s.miss || 0) + 1;
@@ -3705,7 +3764,7 @@ app.all(['/yemot', '/yemot/:e'], async (req, res) => {
       if (needPin(s)) return res.send(pinAsk(s, g + '.t-' + PIN_ASK));
       return res.send(tapAny(s, g, MENU_OPEN));
     }
-    console.log(id, 'req', s.mode || '-', 'in', s.mode === 'pin' ? '"***"' : JSON.stringify(q[s.p] === undefined ? null : q[s.p]));
+    console.log(id, 'req', s.mode || '-', 'in', (s.mode === 'pin' || s.mode === 'totp_pin') ? '"***"' : JSON.stringify(q[s.p] === undefined ? null : q[s.p]));
     const out = await turnStep(s, q, id, T0);
     res.send(out);
     flushSave(s);
@@ -3918,6 +3977,7 @@ app.listen(process.env.PORT || 3000, () => {
   const on = x => (x ? 'כן' : 'לא');
   console.log('[diag] הגדרות: gemini-keys ' + KEYS.length + ', tts-keys ' + TTS_KEYS.length + ', groq ' + GROQ_KEYS.length + ', ffmpeg ' + on(FFMPEG) + ', jamendo ' + on(JAMENDO_ID));
   console.log('[diag] מודלים: text provider ' + TEXT_PROVIDER + (TEXT_PROVIDER === 'kaggle' ? ' (' + (process.env.KAGGLE_PROXY_MODEL || process.env.CHAT_MODEL || 'model missing') + ')' : ' ' + TEXT_MODEL + (TEXT_FALLBACK ? ' (גיבוי ' + TEXT_FALLBACK + ')' : '')) + ', tts ' + TTS_LIST.join(' , '));
+  console.log('[diag] TOTP: ' + (HAS_TOTP ? TOTP_ACCOUNTS.length + ' חשבונות מוגדרים' : 'כבוי או חסרה הגדרה') + ' (הסודות אינם נרשמים ללוג)');
   console.log('[diag] שלוחות: ראשית ' + EXT + ', היסטוריה ' + (HD || 'לא מוגדרת') + ', שירים ' + (SD || 'לא מוגדרת') + (process.env.SONGS_EXT ? '' : ' (ברירת מחדל: SONGS_EXT לא הוגדר)'));
   console.log('[diag] הקראת תקלות: ' + (ERR_SPEAK === 'all' ? 'לכל המתקשרים' : ERR_SPEAK === 'off' ? 'כבויה' : 'רק לבעלים (' + ADMIN_KEYS.length + ' מספרים)') + ', וכל תקלה נרשמת בלוג בשורת [תקלה]');
   console.log('[diag] הרחבות: שליטה בהשמעה ' + (PLAYER_ON ? 'פעילה' : 'כבויה') + ', פודקאסט ' + (HAS_PODCAST ? 'פעיל' : 'כבוי') + ', יצירת שירים ' + (!MUSIC_ON ? 'כבויה' : MUSIC_KEY ? 'פעילה (' + MUSIC_PROV.model + ')' : 'חסר MUSIC_API_KEY') + ', כותרות להיסטוריה ' + (TITLES_ON && HD ? 'פעילות' : 'כבויות') + '');
