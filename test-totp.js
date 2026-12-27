@@ -12,6 +12,8 @@ assert.equal(account.period, 30);
 assert.equal(totpAt({ ...account, digits: 8 }, 59000), '94287082'); // RFC 6238 SHA-1 test vector
 assert.equal(remainingSeconds(account, 59000), 1);
 assert.equal(parseAccounts(JSON.stringify([uri])).length, 1);
+const newlineUris = uri + '\n' + 'otpauth://totp/GitHub:unisocsu?secret=JBSWY3DPEHPK3PXP&issuer=GitHub';
+assert.equal(parseAccounts(newlineUris).length, 2);
 assert.throws(() => parseOtpAuth('https://example.com'), /otpauth/);
 assert.throws(() => parseOtpAuth('otpauth://hotp/Test?secret=ABC'), /totp/);
 assert.throws(() => parseOtpAuth('otpauth://totp/Test?issuer=Test'), /secret/);
