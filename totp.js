@@ -39,9 +39,18 @@ function parseOtpAuth(uri) {
 }
 
 function parseAccounts(raw) {
-  if (!String(raw || '').trim()) return [];
-  const parsed = JSON.parse(raw);
-  if (!Array.isArray(parsed)) throw new Error('TOTP_ACCOUNTS must be a JSON array');
+  const value = String(raw || '').trim();
+  if (!value) return [];
+
+  // Accept either a JSON array or one otpauth:// URI per line.
+  let parsed;
+  if (value.startsWith('otpauth://')) {
+    parsed = value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  } else {
+    parsed = JSON.parse(value);
+  }
+
+  if (!Array.isArray(parsed)) throw new Error('TOTP_ACCOUNTS must be a JSON array or newline-separated otpauth:// URIs');
   if (parsed.length > 9) throw new Error('TOTP_ACCOUNTS supports up to 9 accounts');
   return parsed.map(item => parseOtpAuth(typeof item === 'string' ? item : item && item.uri));
 }
