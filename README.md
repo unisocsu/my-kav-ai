@@ -32,7 +32,7 @@ api_link=https://<השירות שלך>.onrender.com/yemot
 - **3, בחירת מודל:** בוחרים Gemini או Kaggle. בבחירת Kaggle השרת מאתחל את חיבור Kaggle אם צריך, טוען את המודלים הזמינים, מקריא רשימה ממוספרת, ובוחרים מודל בהקשה על המספר. הבחירה נשמרת לאורך השיחה הנוכחית.
 - **4, קודי אימות:** לאחר הזנת אותו `PERSONAL_PIN`, המערכת מקריאה רשימת חשבונות ומקריאה את קוד ה-TOTP העדכני. האפשרות זמינה רק למספרים שמוגדרים ב-`PERSONAL_PHONES`.
 
-להגדרה ב-Render מוסיפים משתנה סודי בשם `TOTP_ACCOUNTS`, שערכו מערך JSON של כתובות `otpauth://totp/...` מלאות, למשל:
+להגדרה ב-Render מוסיפים משתנה סודי בשם `TOTP_ACCOUNTS`. אפשר להדביק כתובת `otpauth://totp/...` אחת בכל שורה (ללא מרכאות וללא סוגריים), או להשתמש במערך JSON, למשל:
 
 ```json
 ["otpauth://totp/Google:account?secret=BASE32SECRET&issuer=Google","otpauth://totp/GitHub:account?secret=BASE32SECRET&issuer=GitHub"]
