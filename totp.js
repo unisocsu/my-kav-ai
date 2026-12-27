@@ -25,7 +25,8 @@ function parseOtpAuth(uri) {
   const issuerParam = u.searchParams.get('issuer') || '';
   const label = decodeURIComponentSafe(u.pathname.replace(/^\//, ''));
   const parts = label.split(':');
-  const issuer = issuerParam || (parts.length > 1 ? parts.shift() : '');
+  const labelIssuer = parts.length > 1 ? parts.shift() : '';
+  const issuer = issuerParam || labelIssuer;
   const account = parts.join(':') || label;
   if (!secret) throw new Error('Missing TOTP secret');
   decodeBase32(secret);
