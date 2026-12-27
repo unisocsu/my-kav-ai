@@ -824,11 +824,11 @@ const pinFails = {};
 const pinLocked = k => (pinFails[k] = (pinFails[k] || []).filter(t => Date.now() - t < 1800000)).length >= 5;
 const needPin = s => HAS_PERSONAL && !s.auth && !s.pinSkip && !!s.ph && PERSONAL_PHONES.includes(phoneKey(s.ph)) && !pinLocked(phoneKey(s.ph));
 const PIN_ASK = sp('הקש את הקוד האישי וסולמית. לדילוג הקש סולמית');
-const pinAsk = (s, pre) => {
 const totpPinAsk = (s, pre) => {
   s.n++; s.mode = 'totp_pin'; s.p = 'TP' + s.e + s.n;
   return 'read=' + dn(s) + pre + '=' + s.p + ',no,*,1,' + KB_WAIT + TAP_EMPTY;
 };
+const pinAsk = (s, pre) => {
   s.n++;
   s.mode = 'pin';
   s.p = 'P' + s.e + s.n;
@@ -838,18 +838,23 @@ function pinEq(a) {
   const x = Buffer.from(String(a)), y = Buffer.from(PERSONAL_PIN);
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
-function pinStep(s, q) {
 function totpPinStep(s, q) {
   const k = phoneKey(s.ph), d = digitsOf(q[s.p]).replace(/\D/g, '');
   if (!HAS_TOTP || !PERSONAL_PHONES.includes(k)) { s.mode = 'menu'; return tapAny(s, 't-' + sp('אין הרשאה להצגת קודי אימות'), MENU_OPEN); }
   if (pinLocked(k)) { s.mode = 'menu'; return tapAny(s, 't-' + sp('הקוד נעול זמנית. לא ניתן להציג קודי אימות כרגע'), MENU_OPEN); }
-  if (pinEq(d)) { pinFails[k] = []; s.totpAuth = true; console.log('[totp] caller authenticated'); return totpMenu(s, 't-' + sp('הקוד התקבל')); }
+  if (pinEq(d)) {
+    pinFails[k] = [];
+    s.totpAuth = true;
+    console.log('[totp] caller authenticated');
+    return totpMenu(s, 't-' + sp('הקוד התקבל'));
+  }
   (pinFails[k] = pinFails[k] || []).push(Date.now());
   s.totpPinTries = (s.totpPinTries || 0) + 1;
   console.error('[totp] incorrect PIN attempt');
   if (s.totpPinTries >= 3 || pinLocked(k)) { s.mode = 'menu'; return tapAny(s, 't-' + sp('הקוד שגוי. הגישה לקודי האימות נדחתה'), MENU_OPEN); }
   return totpPinAsk(s, 't-' + sp('הקוד שגוי. נסו שוב'));
 }
+function pinStep(s, q) {
   const k = phoneKey(s.ph);
   const d = digitsOf(q[s.p]).replace(/\D/g, '');
   if (!d) { s.pinSkip = true; return tapAny(s, 't-' + sp('ממשיכים בלי גישה אישית'), MENU_OPEN); }
@@ -2630,11 +2635,12 @@ function ensureBeep(d) {
   return beepP[d];
 }
 // the menu: 1 = record the question, 2 = type it; it is played after the opening message and after every answer
-const tapAny = (s, pre, menu) => {
 const totpMenu = (s, pre) => {
-  s.n++; s.mode = 'totp_list'; s.p = 'T' + s.e + s.n;
+  s.n++;
+  s.mode = 'totp_list';
+  s.p = 'T' + s.e + s.n;
   const choices = TOTP_ACCOUNTS.map((a, i) => (i + 1) + ' ' + sp([a.issuer, a.account].filter(Boolean).join(' '))).join('. ');
-  const prompt = [pre, 't-' + sp('בחר את השירות. ' + choices + '. לחזרה לתפריט הראשי הקש אפס')].filter(Boolean).join('. ');
+  const prompt = [pre, 't-' + sp('בחר את השירות. ' + choices + '. לחזרה לתפריט הראשי הקש אפס')].filter(Boolean).join('.');
   return 'read=' + dn(s) + prompt + '=' + s.p + ',no,1,1,' + WAIT_SEC + TAP_EMPTY;
 };
 async function totpListStep(s, q) {
@@ -2644,11 +2650,16 @@ async function totpListStep(s, q) {
   if (!/^\d$/.test(d) || index < 0 || index >= TOTP_ACCOUNTS.length) return totpMenu(s, 't-' + sp('הבחירה לא תקינה'));
   const account = TOTP_ACCOUNTS[index];
   let now = Date.now(), left = remainingSeconds(account, now);
-  if (left <= 4) { await new Promise(resolve => setTimeout(resolve, left * 1000 + 150)); now = Date.now(); left = remainingSeconds(account, now); }
+  if (left <= 4) {
+    await new Promise(resolve => setTimeout(resolve, left * 1000 + 150));
+    now = Date.now();
+    left = remainingSeconds(account, now);
+  }
   const code = totpAt(account, now).split('').join(' ');
   const label = [account.issuer, account.account].filter(Boolean).join(' ');
   return totpMenu(s, 't-' + sp('הקוד עבור ' + label + ' הוא ' + code + '. תקף לעוד ' + left + ' שניות'));
 }
+const tapAny = (s, pre, menu) => {
   s.n++;
   s.mode = 'menu';
   s.p = 'K' + s.e + s.n;
