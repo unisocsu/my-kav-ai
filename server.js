@@ -2639,7 +2639,7 @@ const totpMenu = (s, pre) => {
   s.n++;
   s.mode = 'totp_list';
   s.p = 'T' + s.e + s.n;
-  const choices = TOTP_ACCOUNTS.map((a, i) => (i + 1) + ' ' + sp([a.issuer, a.account].filter(Boolean).join(' '))).join('. ');
+  const choices = TOTP_ACCOUNTS.map((a, i) => (i + 1) + ' ' + sp(a.issuer || a.account || ('שירות ' + (i + 1)))).join('. ');
   const prompt = [pre, 't-' + sp('בחר את השירות. ' + choices + '. לחזרה לתפריט הראשי הקש אפס')].filter(Boolean).join('.');
   return 'read=' + dn(s) + prompt + '=' + s.p + ',no,1,1,' + WAIT_SEC + TAP_EMPTY;
 };
@@ -2656,7 +2656,7 @@ async function totpListStep(s, q) {
     left = remainingSeconds(account, now);
   }
   const code = totpAt(account, now).split('').join(' ');
-  const label = [account.issuer, account.account].filter(Boolean).join(' ');
+  const label = account.issuer || account.account || ('שירות ' + (index + 1));
   return totpMenu(s, 't-' + sp('הקוד עבור ' + label + ' הוא ' + code + '. תקף לעוד ' + left + ' שניות'));
 }
 const tapAny = (s, pre, menu) => {
